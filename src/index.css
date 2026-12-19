@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-crimson: #7D1F25;
+    --color-crimson-deep: #632027;
+    --color-bronze: #A77B38;
+    --color-gold-soft: #D7B875;
+    --color-cream: #F5EBD6;
+    --color-ivory: #FBF8F0;
+    --color-wood: #493326;
+    --color-ink: #332A23;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #FBF8F0;
+    color: #332A23;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, .font-serif-heritage {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+
+  .font-mono-code {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Traditional corner lattice hairline */
+.heritage-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent 0%, rgba(167, 123, 56, 0.45) 20%, rgba(125, 31, 37, 0.45) 50%, rgba(167, 123, 56, 0.45) 80%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

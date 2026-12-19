@@ -1,0 +1,11 @@
+{
+  "name": "Remix Đình Thần Mỹ Thọ — Di sản Văn hóa \u0026 Tư liệu số",
+  "description": "Cổng thông tin di sản văn hóa, lịch sử, lễ hội và kho lưu trữ tư liệu số Đình Thần Mỹ Thọ (Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp).",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

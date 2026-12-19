@@ -1,0 +1,471 @@
+{
+  "entities": {
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Cấu hình chung của website Đình Thần Mỹ Thọ",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "slogan": { "type": "string", "minLength": 2, "maxLength": 250 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "contactPhone": { "type": "string", "maxLength": 50 },
+        "contactEmail": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "heroImageUrl": { "type": "string", "maxLength": 500 },
+        "socialFacebook": { "type": "string", "maxLength": 300 },
+        "socialYoutube": { "type": "string", "maxLength": 300 },
+        "footerNotice": { "type": "string", "maxLength": 500 },
+        "copyrightText": { "type": "string", "maxLength": 200 },
+        "seoTitle": { "type": "string", "maxLength": 160 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "seoKeywords": { "type": "string", "maxLength": 300 },
+        "systemNotice": { "type": "string", "maxLength": 500 },
+        "showCommunityForm": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["siteName", "slogan", "address", "updatedAt", "updatedByUid"]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Tài khoản quản trị và cộng tác viên nội bộ (chứa email, tách biệt dữ liệu công khai)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "management_board", "editor", "archivist", "contributor"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "departmentNote": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Danh sách phân quyền trước theo email do Quản trị viên cao nhất cấp",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "management_board", "editor", "archivist", "contributor"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "RoleDefinition": {
+      "title": "RoleDefinition",
+      "description": "Cấu hình chi tiết 5 vai trò và quyền hạn trong hệ thống",
+      "type": "object",
+      "properties": {
+        "roleKey": { "type": "string", "enum": ["super_admin", "management_board", "editor", "archivist", "contributor"] },
+        "label": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 400 },
+        "canPublish": { "type": "boolean" },
+        "canApprove": { "type": "boolean" },
+        "canManageMedia": { "type": "boolean" },
+        "canManageHeritage": { "type": "boolean" },
+        "canManageUsers": { "type": "boolean" },
+        "canBackup": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roleKey", "label", "canPublish", "canApprove", "canManageMedia", "canManageHeritage", "canManageUsers", "canBackup", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Danh mục phân loại bài viết, tư liệu, hình ảnh, video, sự kiện",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "group": { "type": "string", "enum": ["article", "media", "image", "video", "event", "history"] },
+        "description": { "type": "string", "maxLength": 300 },
+        "sortOrder": { "type": "integer" },
+        "isHidden": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "group", "sortOrder", "isHidden", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Bài viết tin tức, hoạt động, thông báo, công tác tu bổ bảo tồn",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 220 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 220 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "content": { "type": "string", "minLength": 2, "maxLength": 50000 },
+        "coverImageUrl": { "type": "string", "maxLength": 600 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 120 },
+        "articleType": { "type": "string", "enum": ["tin_tuc", "hoat_dong_bql", "hoat_dong_cong_dong", "tu_bo", "le_hoi", "thong_bao", "van_hoa"] },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "maxLength": 250 },
+        "publishedDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["draft", "pending_review", "approved", "published", "hidden", "archived"] },
+        "keywords": { "type": "string", "maxLength": 300 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "slug", "content", "articleType", "authorUid", "authorName", "status", "createdAt", "updatedAt"]
+    },
+    "HistoryMilestone": {
+      "title": "HistoryMilestone",
+      "description": "Mốc lịch sử hình thành và phát triển Đình Thần Mỹ Thọ",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "yearSort": { "type": "integer" },
+        "content": { "type": "string", "minLength": 2, "maxLength": 15000 },
+        "imageUrl": { "type": "string", "maxLength": 600 },
+        "referenceDocUrl": { "type": "string", "maxLength": 600 },
+        "source": { "type": "string", "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "needs_verification", "supplementing"] },
+        "sortOrder": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "periodLabel", "yearSort", "content", "verificationStatus", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "DeityRecord": {
+      "title": "DeityRecord",
+      "description": "Hồ sơ Thần tích, đối tượng thờ tự, nghi thức truyền thống",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "deityName": { "type": "string", "maxLength": 160 },
+        "recordType": { "type": "string", "enum": ["doi_tuong_tho", "than_tich", "truyen_thuyet", "nghi_thuc", "khong_gian_tho"] },
+        "sourceClassification": { "type": "string", "enum": ["tai_lieu_xac_minh", "truyen_khau", "dang_nghien_cuu"] },
+        "content": { "type": "string", "minLength": 2, "maxLength": 20000 },
+        "ritualNotes": { "type": "string", "maxLength": 5000 },
+        "imageUrls": { "type": "array" },
+        "attachmentUrls": { "type": "array" },
+        "source": { "type": "string", "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "needs_verification", "supplementing"] },
+        "sortOrder": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "recordType", "sourceClassification", "content", "verificationStatus", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SacPhongRecord": {
+      "title": "SacPhongRecord",
+      "description": "Hồ sơ Sắc phong và Tư liệu Hán Nôm cổ",
+      "type": "object",
+      "properties": {
+        "docCode": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 220 },
+        "docType": { "type": "string", "enum": ["sac_phong", "han_nom", "bia_ky", "ho_so_co"] },
+        "era": { "type": "string", "maxLength": 100 },
+        "dynasty": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "origin": { "type": "string", "maxLength": 300 },
+        "providerName": { "type": "string", "maxLength": 150 },
+        "verifierName": { "type": "string", "maxLength": 150 },
+        "preservationState": { "type": "string", "maxLength": 250 },
+        "originalImageUrl": { "type": "string", "maxLength": 600 },
+        "hanNomText": { "type": "string", "maxLength": 10000 },
+        "transliteration": { "type": "string", "maxLength": 10000 },
+        "vietnameseTranslation": { "type": "string", "maxLength": 15000 },
+        "relatedFileUrls": { "type": "array" },
+        "verificationStatus": { "type": "string", "enum": ["verified", "needs_verification", "supplementing"] },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docCode", "title", "docType", "verificationStatus", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FestivalEvent": {
+      "title": "FestivalEvent",
+      "description": "Lễ hội và sự kiện truyền thống tại Đình Thần Mỹ Thọ",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "year": { "type": "integer" },
+        "eventDate": { "type": "string", "maxLength": 40 },
+        "lunarDate": { "type": "string", "maxLength": 80 },
+        "timeRange": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 200 },
+        "program": { "type": "string", "maxLength": 10000 },
+        "content": { "type": "string", "maxLength": 15000 },
+        "coverImageUrl": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["upcoming", "ongoing", "past", "hidden", "archived"] },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "year", "eventDate", "location", "status", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MediaItem": {
+      "title": "MediaItem",
+      "description": "Tư liệu số (Hình ảnh, Video, Tài liệu PDF) trong kho lưu trữ",
+      "type": "object",
+      "properties": {
+        "mediaCode": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 220 },
+        "mediaKind": { "type": "string", "enum": ["image", "video", "document"] },
+        "category": { "type": "string", "enum": ["kien_truc_dinh", "lich_su", "le_hoi", "hoat_dong_cong_dong", "sac_phong", "han_nom", "than_tich", "nghien_cuu", "trung_tu", "video", "tai_lieu_khac"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "capturedDate": { "type": "string", "maxLength": 40 },
+        "capturedYear": { "type": "integer" },
+        "location": { "type": "string", "maxLength": 200 },
+        "providerName": { "type": "string", "maxLength": 150 },
+        "origin": { "type": "string", "maxLength": 250 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventName": { "type": "string", "maxLength": 200 },
+        "collectionId": { "type": "string", "maxLength": 128 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "managerName": { "type": "string", "maxLength": 150 },
+        "storageSource": { "type": "string", "enum": ["system_upload", "camera_capture", "external_url", "youtube_embed"] },
+        "storageZone": { "type": "string", "enum": ["public", "internal", "archive"] },
+        "fileUrl": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "thumbnailUrl": { "type": "string", "maxLength": 800 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSizeBytes": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "isFeatured": { "type": "boolean" },
+        "allowDownload": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "pending_review", "published", "hidden", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaCode", "title", "mediaKind", "category", "storageSource", "storageZone", "fileUrl", "isFeatured", "allowDownload", "status", "managerUid", "createdAt", "updatedAt"]
+    },
+    "MediaCollection": {
+      "title": "MediaCollection",
+      "description": "Bộ sưu tập ảnh hoặc tư liệu theo chủ đề",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "coverImageUrl": { "type": "string", "maxLength": 600 },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CommunitySubmission": {
+      "title": "CommunitySubmission",
+      "description": "Tư liệu đóng góp từ người dân và cộng đồng (chứa thông tin liên hệ riêng tư)",
+      "type": "object",
+      "properties": {
+        "submitterName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "submitterContact": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "submitterUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 220 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 5000 },
+        "origin": { "type": "string", "maxLength": 300 },
+        "periodInfo": { "type": "string", "maxLength": 120 },
+        "mediaFileUrl": { "type": "string", "maxLength": 800 },
+        "mediaFileName": { "type": "string", "maxLength": 250 },
+        "mediaMimeType": { "type": "string", "maxLength": 120 },
+        "docFileUrl": { "type": "string", "maxLength": 800 },
+        "docFileName": { "type": "string", "maxLength": 250 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["pending_review", "needs_more_info", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 1000 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submitterName", "submitterContact", "title", "description", "status", "createdAt", "updatedAt"]
+    },
+    "InternalNotification": {
+      "title": "InternalNotification",
+      "description": "Thông báo nội bộ cho Ban Quản lý và đội ngũ biên tập",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "notifType": { "type": "string", "enum": ["submission", "pending_article", "pending_media", "approved", "rejected", "account", "system"] },
+        "targetTab": { "type": "string", "maxLength": 60 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "notifType", "createdAt"]
+    },
+    "NotificationRead": {
+      "title": "NotificationRead",
+      "description": "Trạng thái đã đọc thông báo của từng thành viên nội bộ",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "notificationId", "readAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Nhật ký hoạt động quản trị (bất biến, không chứa thông tin nhạy cảm)",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 60 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "result": { "type": "string", "enum": ["success", "failure"] },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "entityType", "result", "summary", "createdAt"]
+    },
+    "BackupLog": {
+      "title": "BackupLog",
+      "description": "Nhật ký sao lưu và phục hồi hệ thống",
+      "type": "object",
+      "properties": {
+        "backupScope": { "type": "string", "enum": ["database", "storage", "full"] },
+        "format": { "type": "string", "maxLength": 40 },
+        "recordCount": { "type": "integer" },
+        "fileCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["success", "partial", "failed"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "performedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "performedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["backupScope", "format", "recordCount", "fileCount", "status", "performedByUid", "performedByName", "createdAt"]
+    },
+    "CommitteeMember": {
+      "title": "CommitteeMember",
+      "description": "Thành viên Ban Tế tự Đình Thần Mỹ Thọ qua các nhiệm kỳ",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "position": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "termLabel": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "termStartYear": { "type": "integer" },
+        "isCurrentTerm": { "type": "boolean" },
+        "contactInfo": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 600 },
+        "bioNote": { "type": "string", "maxLength": 1000 },
+        "sortOrder": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "position", "termLabel", "termStartYear", "isCurrentTerm", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "BenefactorPartner": {
+      "title": "BenefactorPartner",
+      "description": "Danh sách Mạnh thường quân, Cơ quan và Cá nhân có liên quan với Đình Thần Mỹ Thọ",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "entityType": { "type": "string", "enum": ["manh_thuong_quan", "co_quan", "ca_nhan_lien_quan"] },
+        "roleOrContribution": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "periodOrYear": { "type": "string", "maxLength": 100 },
+        "contactOrAddress": { "type": "string", "maxLength": 240 },
+        "avatarOrLogoUrl": { "type": "string", "maxLength": 600 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "sortOrder": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "entityType", "roleOrContribution", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Cấu hình chung hiển thị công khai và cài đặt SEO"
+    },
+    "/staff_accounts/{uid}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "Hồ sơ tài khoản nhân sự nội bộ và phân quyền"
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Lời mời/cấp quyền trước cho tài khoản nội bộ theo email"
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RoleDefinition" },
+      "description": "Định nghĩa 5 vai trò và quyền chi tiết"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Danh mục phân loại nội dung"
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Tin tức, hoạt động, thông báo và bài viết tu bổ"
+    },
+    "/history_milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/HistoryMilestone" },
+      "description": "Dòng thời gian lịch sử Đình Thần Mỹ Thọ"
+    },
+    "/deity_records/{recordId}": {
+      "schema": { "$ref": "#/entities/DeityRecord" },
+      "description": "Hồ sơ thần tích, thờ tự và nghi thức"
+    },
+    "/sac_phong_records/{recordId}": {
+      "schema": { "$ref": "#/entities/SacPhongRecord" },
+      "description": "Hồ sơ sắc phong và tư liệu Hán Nôm cổ"
+    },
+    "/festivals_events/{eventId}": {
+      "schema": { "$ref": "#/entities/FestivalEvent" },
+      "description": "Lễ hội và sự kiện truyền thống"
+    },
+    "/media_items/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaItem" },
+      "description": "Kho tư liệu số: hình ảnh, video, tài liệu PDF"
+    },
+    "/media_collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/MediaCollection" },
+      "description": "Bộ sưu tập tư liệu"
+    },
+    "/community_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/CommunitySubmission" },
+      "description": "Hàng đợi tiếp nhận tư liệu cộng đồng chờ duyệt"
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/InternalNotification" },
+      "description": "Thông báo nội bộ"
+    },
+    "/notification_reads/{readId}": {
+      "schema": { "$ref": "#/entities/NotificationRead" },
+      "description": "Trạng thái đã đọc thông báo theo người dùng"
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Nhật ký thao tác quản trị bất biến"
+    },
+    "/backup_logs/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupLog" },
+      "description": "Nhật ký sao lưu và phục hồi"
+    },
+    "/committee_members/{memberId}": {
+      "schema": { "$ref": "#/entities/CommitteeMember" },
+      "description": "Danh sách Ban Tế tự qua các nhiệm kỳ"
+    },
+    "/benefactors_partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/BenefactorPartner" },
+      "description": "Danh sách mạnh thường quân, cơ quan và cá nhân có liên quan"
+    }
+  }
+}
