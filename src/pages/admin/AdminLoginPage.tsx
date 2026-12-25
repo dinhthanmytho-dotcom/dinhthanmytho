@@ -70,7 +70,7 @@ export function AdminLoginPage({
           <img
             src={settings.logoUrl || AUTHENTIC_TEMPLE_IMAGES.emblem}
             alt={settings.siteName}
-            className="w-16 h-16 rounded-full mx-auto object-cover border-2 border-[#D7B875]"
+            className="w-16 h-16 rounded-full mx-auto object-contain bg-[#FBF8F0] border-2 border-[#D7B875]"
           />
           <h1 className="font-serif-heritage text-2xl font-bold">{settings.siteName}</h1>
           <p className="text-xs text-[#F5EBD6]/90">Cổng đăng nhập Hệ thống Quản trị &amp; Lưu trữ Tư liệu số</p>

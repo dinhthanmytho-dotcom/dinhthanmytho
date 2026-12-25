@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, Clock, MapPin } from 'lucide-react';
+import { Calendar, Clock, Download, MapPin } from 'lucide-react';
 import type { Article, FestivalEvent, MediaItem } from '../../types.ts';
 import { formatDateOnlyVi } from '../../lib/errorMessages.ts';
+import { downloadMediaFile } from '../../lib/uploadClient.ts';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
 
 export function FestivalsPage({
   festivals,
@@ -20,6 +22,22 @@ export function FestivalsPage({
   onNavigate: (path: string) => void;
 }) {
   const [selectedYear, setSelectedYear] = useState<string>('all');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState('');
+
+  const handleDownloadCover = async (ev: FestivalEvent) => {
+    if (!ev.coverImageUrl || downloadingId) return;
+    const key = ev.id || ev.title;
+    setDownloadingId(key);
+    setDownloadError('');
+    try {
+      await downloadMediaFile(ev.coverImageUrl, ev.title);
+    } catch {
+      setDownloadError('Chưa thể tải ảnh bìa sự kiện này.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const years = useMemo(() => {
     const set = new Set<number>(festivals.map((f) => f.year));
@@ -57,7 +75,7 @@ export function FestivalsPage({
               key={yr}
               type="button"
               onClick={() => setSelectedYear(String(yr))}
-              className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium font-mono-code tabular-nums transition-colors ${
+              className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium tabular-nums transition-colors ${
                 selectedYear === String(yr)
                   ? 'bg-[#7D1F25] text-[#FBF8F0]'
                   : 'bg-[#F5EBD6] text-[#493326] hover:bg-[#D7B875]/40'
@@ -94,19 +112,31 @@ export function FestivalsPage({
               >
                 <div className="grid grid-cols-1 lg:grid-cols-12">
                   {ev.coverImageUrl && (
-                    <div className="lg:col-span-5 bg-[#332A23]/5">
+                    <div className="lg:col-span-5 bg-[#F5EBD6]/55 flex flex-col items-center justify-center gap-2.5 p-3 sm:p-4 border-b lg:border-b-0 lg:border-r border-[#D7B875]/35">
                       <ResilientImage
                         src={ev.coverImageUrl}
                         alt={ev.title}
-                        className="w-full h-64 lg:h-full object-cover"
+                        className="w-full h-auto max-h-[520px] object-contain rounded"
                         fallbackTitle={ev.title}
                       />
+                      <button
+                        type="button"
+                        disabled={downloadingId === (ev.id || ev.title)}
+                        onClick={() => handleDownloadCover(ev)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#A77B38]/70 bg-[#FBF8F0] hover:bg-[#F5EBD6] text-xs font-medium text-[#493326] transition-colors disabled:opacity-60"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#7D1F25]" />
+                        <span>{downloadingId === (ev.id || ev.title) ? 'Đang tải...' : 'Tải ảnh'}</span>
+                      </button>
+                      {downloadError && downloadingId === null && (
+                        <p className="text-[11px] text-[#7D1F25]">{downloadError}</p>
+                      )}
                     </div>
                   )}
 
                   <div className={`${ev.coverImageUrl ? 'lg:col-span-7' : 'lg:col-span-12'} p-6 sm:p-8 space-y-4`}>
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#7D1F25] font-medium">
-                      <span className="font-mono-code tabular-nums">Năm {ev.year}</span>
+                      <span className="tabular-nums">Năm {ev.year}</span>
                       <span aria-hidden="true">·</span>
                       <span>
                         {ev.status === 'upcoming'
@@ -149,9 +179,10 @@ export function FestivalsPage({
                     </div>
 
                     {ev.content && (
-                      <p className="text-sm sm:text-base text-[#332A23] leading-relaxed whitespace-pre-line">
-                        {ev.content}
-                      </p>
+                      <RichTextContent
+                        content={ev.content}
+                        className="text-sm sm:text-base text-[#332A23] leading-relaxed"
+                      />
                     )}
 
                     {ev.program && (
@@ -159,8 +190,8 @@ export function FestivalsPage({
                         <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7D1F25] mb-1.5">
                           Chương trình hoạt động
                         </h4>
-                        <div className="text-sm text-[#493326] bg-[#FBF8F0] border border-[#D7B875]/40 rounded p-4 whitespace-pre-line leading-relaxed">
-                          {ev.program}
+                        <div className="text-sm text-[#493326] bg-[#FBF8F0] border border-[#D7B875]/40 rounded p-4 leading-relaxed">
+                          <RichTextContent content={ev.program} />
                         </div>
                       </div>
                     )}
@@ -178,11 +209,11 @@ export function FestivalsPage({
                               onClick={() => onSelectMedia(item)}
                               className="text-left group border border-[#D7B875]/45 rounded overflow-hidden hover:border-[#7D1F25]"
                             >
-                              <div className="aspect-[4/3]">
+                              <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1 flex items-center justify-center">
                                 <ResilientImage
                                   src={item.thumbnailUrl || (item.mediaKind === 'image' ? item.fileUrl : undefined)}
                                   alt={item.title}
-                                  className="w-full h-full object-cover"
+                                  className="w-full h-full object-contain"
                                   fallbackTitle={item.title}
                                 />
                               </div>

@@ -1,13 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Archive,
   CheckCircle,
   Edit3,
   Eye,
   EyeOff,
-  Image as ImageIcon,
-  Link as LinkIcon,
-  List,
   Plus,
   RotateCcw,
   Save,
@@ -28,7 +25,10 @@ import {
 } from '../../lib/db.ts';
 import { formatDateOnlyVi, toVietnameseError } from '../../lib/errorMessages.ts';
 import { uploadStaffFile } from '../../lib/uploadClient.ts';
+import { richTextToPlainText, sanitizeRichHtml } from '../../lib/richText.ts';
 import { ConfirmModal } from '../../components/ConfirmModal.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
+import { RichTextEditor } from '../../components/RichTextEditor.tsx';
 
 export function ArticlesManager({
   currentUser,
@@ -49,9 +49,8 @@ export function ArticlesManager({
   const [previewMode, setPreviewMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState('');
   const [confirmDeleteArt, setConfirmDeleteArt] = useState<Article | null>(null);
-
-  const contentRef = useRef<HTMLTextAreaElement | null>(null);
 
   const canPublish = currentUser.role === 'super_admin' || currentUser.role === 'management_board';
   const canDelete = currentUser.role === 'super_admin' || currentUser.role === 'management_board';
@@ -77,9 +76,24 @@ export function ArticlesManager({
     loadData();
   }, []);
 
-  const openNew = () => {
+  useEffect(() => {
+    return () => {
+      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    };
+  }, [coverPreviewUrl]);
+
+  const openEditor = (next: Partial<Article> | null) => {
+    setCoverPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
     setPreviewMode(false);
-    setEditing({
+    setErrorMsg('');
+    setEditing(next);
+  };
+
+  const openNew = () => {
+    openEditor({
       title: '',
       slug: '',
       summary: '',
@@ -96,27 +110,14 @@ export function ArticlesManager({
     });
   };
 
-  const insertSnippet = (snippet: string) => {
-    if (!editing) return;
-    const el = contentRef.current;
-    const current = editing.content || '';
-    if (!el) {
-      setEditing({ ...editing, content: current + snippet });
-      return;
-    }
-    const start = el.selectionStart || current.length;
-    const end = el.selectionEnd || current.length;
-    const next = current.slice(0, start) + snippet + current.slice(end);
-    setEditing({ ...editing, content: next });
-  };
-
   const handleCoverUpload = async (file: File) => {
     if (!editing) return;
     setUploadingCover(true);
     setErrorMsg('');
     try {
       const uploaded = await uploadStaffFile(file, canPublish ? 'public' : 'internal');
-      setEditing({ ...editing, coverImageUrl: uploaded.fileUrl });
+      setCoverPreviewUrl(URL.createObjectURL(file));
+      setEditing((prev) => (prev ? { ...prev, coverImageUrl: uploaded.fileUrl } : prev));
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể tải ảnh đại diện.'));
     } finally {
@@ -126,7 +127,9 @@ export function ArticlesManager({
 
   const handleSave = async (targetStatus: ContentStatus) => {
     if (!editing) return;
-    if (!editing.title || editing.title.trim().length < 2 || !editing.content || editing.content.trim().length < 2) {
+    const cleanedContent = sanitizeRichHtml(editing.content || '');
+    const plainContent = richTextToPlainText(cleanedContent);
+    if (!editing.title || editing.title.trim().length < 2 || plainContent.length < 2) {
       setErrorMsg('Vui lòng nhập đầy đủ tiêu đề và nội dung bài viết.');
       return;
     }
@@ -147,7 +150,7 @@ export function ArticlesManager({
         title: editing.title.trim(),
         slug: (editing.slug || slugifyVi(editing.title)).trim(),
         summary: (editing.summary || '').trim(),
-        content: editing.content.trim(),
+        content: cleanedContent,
         coverImageUrl: (editing.coverImageUrl || '').trim(),
         categoryId: editing.categoryId || '',
         categoryName: selectedCat?.name || editing.categoryName || '',
@@ -177,7 +180,7 @@ export function ArticlesManager({
       });
 
       setStatusMsg(`Đã lưu bài viết ở trạng thái "${CONTENT_STATUS_LABELS[targetStatus]}".`);
-      setEditing(null);
+      openEditor(null);
       await loadData();
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Chưa thể lưu bài viết. Dữ liệu chưa được ghi nhận.'));
@@ -257,7 +260,7 @@ export function ArticlesManager({
             </button>
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => openEditor(null)}
               className="px-3 py-1.5 rounded border border-[#D7B875] text-xs text-[#493326] hover:bg-[#F5EBD6]"
             >
               Hủy
@@ -280,10 +283,16 @@ export function ArticlesManager({
               {editing.title || 'Tiêu đề bài viết'}
             </h1>
             {editing.summary && <p className="text-sm font-medium text-[#493326]">{editing.summary}</p>}
-            {editing.coverImageUrl && (
-              <img src={editing.coverImageUrl} alt={editing.title} className="w-full max-h-80 object-cover rounded" />
+            {(coverPreviewUrl || editing.coverImageUrl) && (
+              <div className="bg-[#F5EBD6]/50 p-2 rounded border border-[#D7B875]/40 flex items-center justify-center">
+                <img
+                  src={coverPreviewUrl || editing.coverImageUrl}
+                  alt={editing.title}
+                  className="w-full h-auto max-h-[520px] object-contain rounded"
+                />
+              </div>
             )}
-            <div className="text-sm text-[#332A23] leading-relaxed whitespace-pre-line">{editing.content}</div>
+            <RichTextContent content={editing.content} className="text-base text-[#332A23] leading-[1.8]" />
           </div>
         ) : (
           <div className="space-y-4">
@@ -371,15 +380,26 @@ export function ArticlesManager({
                     <span>{uploadingCover ? 'Đang tải...' : 'Tải ảnh'}</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                       className="hidden"
+                      disabled={uploadingCover}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
+                        e.target.value = '';
                         if (f) handleCoverUpload(f);
                       }}
                     />
                   </label>
                 </div>
+                {(coverPreviewUrl || editing.coverImageUrl) && (
+                  <div className="mt-2 p-1.5 rounded border border-[#D7B875]/50 bg-[#F5EBD6]/45 flex items-center justify-center">
+                    <img
+                      src={coverPreviewUrl || editing.coverImageUrl}
+                      alt="Xem trước ảnh đại diện bài viết"
+                      className="max-h-36 w-auto object-contain rounded"
+                    />
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#493326] mb-1">Nguồn thông tin</label>
@@ -403,46 +423,18 @@ export function ArticlesManager({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#493326] mb-1">Nội dung bài viết *</label>
-              <div className="flex flex-wrap gap-1.5 mb-2 p-2 rounded-t border border-b-0 border-[#D7B875] bg-[#F5EBD6]/70">
-                <button
-                  type="button"
-                  onClick={() => insertSnippet('\n\n## Tiêu đề mục\n')}
-                  className="px-2.5 py-1 rounded bg-[#FBF8F0] border border-[#D7B875] text-xs font-medium"
-                >
-                  + Tiêu đề mục
-                </button>
-                <button
-                  type="button"
-                  onClick={() => insertSnippet('\n- Nội dung gạch đầu dòng\n')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#FBF8F0] border border-[#D7B875] text-xs font-medium"
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span>Danh sách</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => insertSnippet('\n[Tên liên kết](https://)\n')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#FBF8F0] border border-[#D7B875] text-xs font-medium"
-                >
-                  <LinkIcon className="w-3.5 h-3.5" />
-                  <span>Liên kết</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => insertSnippet('\n[Chú thích hình ảnh]\n')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#FBF8F0] border border-[#D7B875] text-xs font-medium"
-                >
-                  <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Chú thích ảnh</span>
-                </button>
-              </div>
-              <textarea
-                ref={contentRef}
-                rows={10}
+              <label className="block text-xs font-semibold text-[#493326] mb-1.5">
+                Nội dung bài viết * <span className="font-normal text-[#493326]/75">(định dạng như Word, hỗ trợ tải &amp; chèn nhiều ảnh/tệp cùng lúc)</span>
+              </label>
+              <RichTextEditor
                 value={editing.content || ''}
-                onChange={(e) => setEditing({ ...editing, content: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-b border border-[#D7B875] bg-[#FBF8F0] text-sm leading-relaxed"
+                onChange={(nextHtml) => setEditing((prev) => (prev ? { ...prev, content: nextHtml } : prev))}
+                placeholder="Soạn thảo nội dung bài viết tại đây... Bạn có thể chọn phông chữ, cỡ chữ, màu sắc, căn lề, danh sách và chèn nhiều ảnh hoặc tài liệu PDF/Word cùng lúc."
+                minHeightClass="min-h-[300px]"
+                canPublish={canPublish}
+                onUploadedFirstImage={(url) => {
+                  setEditing((prev) => (prev && !prev.coverImageUrl ? { ...prev, coverImageUrl: url } : prev));
+                }}
               />
             </div>
 
@@ -471,18 +463,18 @@ export function ArticlesManager({
             <div className="flex flex-wrap gap-2.5 pt-3">
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || uploadingCover}
                 onClick={() => handleSave('draft')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#A77B38] text-[#493326] hover:bg-[#F5EBD6] text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#A77B38] text-[#493326] hover:bg-[#F5EBD6] text-xs font-semibold disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
                 <span>Lưu bản nháp</span>
               </button>
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || uploadingCover}
                 onClick={() => handleSave('pending_review')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#A77B38] hover:bg-[#8E662C] text-[#FBF8F0] text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#A77B38] hover:bg-[#8E662C] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
               >
                 <Send className="w-4 h-4" />
                 <span>Gửi duyệt</span>
@@ -490,12 +482,12 @@ export function ArticlesManager({
               {canPublish && (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || uploadingCover}
                   onClick={() => handleSave('published')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
                 >
                   <CheckCircle className="w-4 h-4" />
-                  <span>Duyệt &amp; Xuất bản</span>
+                  <span>{uploadingCover ? 'Đang tải ảnh...' : 'Duyệt & Xuất bản'}</span>
                 </button>
               )}
             </div>
@@ -601,10 +593,7 @@ export function ArticlesManager({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setPreviewMode(false);
-                      setEditing(art);
-                    }}
+                    onClick={() => openEditor(art)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-[#D7B875] text-xs font-medium text-[#493326] hover:bg-[#F5EBD6]"
                   >
                     <Edit3 className="w-3.5 h-3.5" />

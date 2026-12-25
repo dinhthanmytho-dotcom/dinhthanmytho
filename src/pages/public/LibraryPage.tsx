@@ -100,7 +100,7 @@ export function LibraryPage({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm theo tên, mã tư liệu, nguồn..."
+              placeholder="Tìm theo tên tư liệu, mô tả, nguồn..."
               className="w-full pl-10 pr-3 py-2.5 rounded-md bg-[#FBF8F0] border border-[#D7B875]/70 text-sm text-[#332A23] focus:outline-none focus:border-[#7D1F25]"
             />
           </div>
@@ -190,11 +190,11 @@ export function LibraryPage({
                 onClick={() => onSelectMedia(item)}
                 className="text-left group bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg overflow-hidden hover:border-[#7D1F25] transition-colors flex flex-col"
               >
-                <div className="relative aspect-[4/3] bg-[#332A23]/5 overflow-hidden">
+                <div className="relative aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center overflow-hidden border-b border-[#D7B875]/30">
                   <ResilientImage
                     src={item.thumbnailUrl || (item.mediaKind === 'image' ? item.fileUrl : undefined)}
                     alt={item.title}
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                    className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-200"
                     fallbackTitle={item.title}
                   />
                   <div className="absolute bottom-2 right-2 bg-[#332A23]/80 text-[#FBF8F0] px-2 py-1 rounded text-[11px] inline-flex items-center gap-1">
@@ -211,7 +211,7 @@ export function LibraryPage({
 
                 <div className="p-4 flex-1 flex flex-col">
                   <p className="text-xs text-[#7D1F25] font-medium">
-                    <span className="font-mono-code">{item.mediaCode}</span> · {MEDIA_CATEGORY_LABELS[item.category]}
+                    {MEDIA_CATEGORY_LABELS[item.category]}
                   </p>
                   <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-1 line-clamp-2">
                     {item.title}
@@ -223,7 +223,7 @@ export function LibraryPage({
                   )}
                   <div className="mt-auto pt-3 text-[11px] text-[#493326]/70 flex items-center justify-between gap-2">
                     <span>{item.providerName || item.origin || 'Ban Quản lý Đình'}</span>
-                    {item.capturedYear && <span className="font-mono-code tabular-nums">{item.capturedYear}</span>}
+                    {item.capturedYear && <span className="tabular-nums">{item.capturedYear}</span>}
                   </div>
                 </div>
               </button>

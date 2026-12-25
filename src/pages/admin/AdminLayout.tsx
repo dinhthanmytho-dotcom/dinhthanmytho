@@ -331,7 +331,7 @@ export function AdminLayout({
           <img
             src={settings.logoUrl || AUTHENTIC_TEMPLE_IMAGES.emblem}
             alt={settings.siteName}
-            className="w-10 h-10 rounded-full object-cover border border-[#D7B875] shrink-0"
+            className="w-10 h-10 rounded-full object-contain bg-[#FBF8F0] border border-[#D7B875] shrink-0"
           />
           <div className="min-w-0">
             <p className="font-serif-heritage font-bold text-sm truncate">{settings.siteName}</p>

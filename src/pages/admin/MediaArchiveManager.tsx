@@ -109,6 +109,9 @@ export function MediaArchiveManager({
   const [queuedFiles, setQueuedFiles] = useState<QueuedCapture[]>([]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const [publishDirect, setPublishDirect] = useState(
+    (currentUser.role === 'super_admin' || currentUser.role === 'management_board') && kindScope !== 'video',
+  );
 
   // Camera Photo & Video State
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -174,6 +177,7 @@ export function MediaArchiveManager({
     loadAll();
     setNewCategory(kindScope === 'video' ? 'video' : kindScope === 'document' ? 'tai_lieu_khac' : 'kien_truc_dinh');
     setInputMethod('device');
+    setPublishDirect(canPublish && kindScope !== 'video');
   }, [kindScope]);
 
   // Cleanup camera stream when modal closes or method changes
@@ -334,7 +338,8 @@ export function MediaArchiveManager({
   };
 
   const handleFileSelect = (files: FileList | null) => {
-    if (!files) return;
+    if (!files || files.length === 0) return;
+    setErrorMsg('');
     const added: QueuedCapture[] = [];
     for (let i = 0; i < files.length; i += 1) {
       const f = files[i];
@@ -358,6 +363,7 @@ export function MediaArchiveManager({
     mimeType?: string;
     fileSizeBytes?: number;
     durationSeconds?: number;
+    statusOverride?: 'published' | 'pending_review' | 'draft';
   }) => {
     const docId = generateDocId('med');
     const selectedEvent = events.find((ev) => ev.id === newEventId);
@@ -388,7 +394,7 @@ export function MediaArchiveManager({
       ...(opts.durationSeconds ? { durationSeconds: opts.durationSeconds } : {}),
       isFeatured: false,
       allowDownload: newAllowDownload,
-      status: canPublish && opts.storageZone === 'public' ? 'draft' : 'pending_review',
+      status: opts.statusOverride || (canPublish && opts.storageZone === 'public' ? 'published' : 'pending_review'),
     };
 
     await saveDocumentWithId('media_items', docId, payload, true);
@@ -412,10 +418,12 @@ export function MediaArchiveManager({
     setUploading(true);
     setErrorMsg('');
     setUploadProgress(0);
+    const usePublicGitHub = canPublish && publishDirect && kindScope !== 'video';
+    const targetZone: StorageZone = usePublicGitHub ? 'public' : 'internal';
     try {
       for (let i = 0; i < queuedFiles.length; i += 1) {
         const qItem = queuedFiles[i];
-        const uploaded = await uploadStaffFile(qItem.file, 'internal', (pct) => {
+        const uploaded = await uploadStaffFile(qItem.file, targetZone, (pct) => {
           setUploadProgress(Math.round(((i + pct / 100) / queuedFiles.length) * 100));
         });
         await saveMediaRecordToDb({
@@ -423,9 +431,10 @@ export function MediaArchiveManager({
           fileUrl: uploaded.fileUrl,
           mediaKind: uploaded.mediaKind,
           storageSource: inputMethod === 'camera_photo' ? 'camera_capture' : 'system_upload',
-          storageZone: 'internal',
+          storageZone: targetZone,
           mimeType: uploaded.mimeType,
           fileSizeBytes: uploaded.sizeBytes,
+          statusOverride: usePublicGitHub ? 'published' : 'pending_review',
         });
       }
       setQueuedFiles([]);
@@ -433,7 +442,11 @@ export function MediaArchiveManager({
       setNewDescription('');
       stopCamera();
       setShowAddModal(false);
-      setStatusMsg('Đã tải lên thành công. Tư liệu đang ở trạng thái nội bộ / chờ duyệt trước khi công khai.');
+      setStatusMsg(
+        usePublicGitHub
+          ? 'Đã tải lên GitHub Pages và công khai ngay (ảnh có thể mất 30–60 giây để hiển thị công khai).'
+          : 'Đã tải lên thành công. Tư liệu đang ở trạng thái nội bộ / chờ duyệt trước khi công khai.',
+      );
       await loadAll();
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Quá trình lưu tệp chưa hoàn tất. Chưa có bản ghi nào được tạo cho tệp lỗi.'));
@@ -522,8 +535,10 @@ export function MediaArchiveManager({
     if (!item.id) return;
     try {
       let nextUrl = item.fileUrl;
+      let promotedToGitHub = false;
       if (item.fileUrl.startsWith('/api/files/private/')) {
         nextUrl = await promoteStoredFile(item.fileUrl, 'public');
+        promotedToGitHub = nextUrl.includes('github.io');
       }
       await saveDocumentWithId(
         'media_items',
@@ -544,9 +559,13 @@ export function MediaArchiveManager({
         entityType: 'media_items',
         entityId: item.id,
         result: 'success',
-        summary: `Đã công khai tư liệu "${item.title}" ra thư viện công cộng.`,
+        summary: `Đã công khai tư liệu "${item.title}" ra thư viện công cộng${promotedToGitHub ? ' (GitHub Pages)' : ''}.`,
       });
-      setStatusMsg(`Đã công khai "${item.title}".`);
+      setStatusMsg(
+        promotedToGitHub
+          ? `Đã xuất bản "${item.title}" lên GitHub Pages (ảnh có thể mất 30–60 giây để hiển thị công khai).`
+          : `Đã công khai "${item.title}".`,
+      );
       await loadAll();
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể công khai tư liệu.'));
@@ -755,12 +774,12 @@ export function MediaArchiveManager({
                 <button
                   type="button"
                   onClick={() => setPreviewItem(item)}
-                  className="relative aspect-[4/3] bg-[#332A23]/5 overflow-hidden text-left"
+                  className="relative aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center overflow-hidden text-left border-b border-[#D7B875]/30"
                 >
                   <ResilientImage
                     src={thumbSrc}
                     alt={item.title}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                     fallbackTitle={item.title}
                   />
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#332A23]/80 text-[#FBF8F0] text-[11px]">
@@ -1232,7 +1251,7 @@ export function MediaArchiveManager({
                     </span>
                     <input
                       type="file"
-                      multiple={kindScope === 'image'}
+                      multiple
                       accept={
                         kindScope === 'image'
                           ? '.jpg,.jpeg,.png,.webp,.heic,.heif,image/*'
@@ -1241,9 +1260,24 @@ export function MediaArchiveManager({
                             : '.pdf,.doc,.docx'
                       }
                       className="hidden"
-                      onChange={(e) => handleFileSelect(e.target.files)}
+                      onChange={(e) => {
+                        handleFileSelect(e.target.files);
+                        e.target.value = '';
+                      }}
                     />
                   </label>
+                  {canPublish && kindScope !== 'video' && (
+                    <label className="inline-flex items-center gap-2 text-xs text-[#332A23] bg-[#F5EBD6]/70 border border-[#D7B875]/60 rounded-md px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={publishDirect}
+                        onChange={(e) => setPublishDirect(e.target.checked)}
+                      />
+                      <span>
+                        <strong>Xuất bản thẳng lên GitHub Pages</strong> (lưu lâu dài &amp; công khai ngay trong thư viện)
+                      </span>
+                    </label>
+                  )}
 
                   {queuedFiles.length > 0 && (
                     <div className="space-y-3">
@@ -1254,7 +1288,7 @@ export function MediaArchiveManager({
                         {queuedFiles.map((qf) => (
                           <div key={qf.id} className="flex items-center gap-3 p-2.5 bg-white border border-[#D7B875] rounded">
                             {qf.previewUrl ? (
-                              <img src={qf.previewUrl} alt={qf.title} className="w-14 h-14 object-cover rounded shrink-0" />
+                              <img src={qf.previewUrl} alt={qf.title} className="w-14 h-14 object-contain bg-[#F5EBD6]/60 rounded shrink-0 border border-[#D7B875]/40" />
                             ) : (
                               <FileText className="w-8 h-8 text-[#7D1F25] shrink-0" />
                             )}
@@ -1273,7 +1307,10 @@ export function MediaArchiveManager({
                             </div>
                             <button
                               type="button"
-                              onClick={() => setQueuedFiles((prev) => prev.filter((x) => x.id !== qf.id))}
+                              onClick={() => {
+                                if (qf.previewUrl) URL.revokeObjectURL(qf.previewUrl);
+                                setQueuedFiles((prev) => prev.filter((x) => x.id !== qf.id));
+                              }}
                               className="p-1 text-[#7D1F25]"
                             >
                               <X className="w-4 h-4" />
@@ -1331,11 +1368,24 @@ export function MediaArchiveManager({
                     </div>
                   )}
 
+                  {canPublish && kindScope !== 'video' && (
+                    <label className="inline-flex items-center gap-2 text-xs text-[#332A23] bg-[#F5EBD6]/70 border border-[#D7B875]/60 rounded-md px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={publishDirect}
+                        onChange={(e) => setPublishDirect(e.target.checked)}
+                      />
+                      <span>
+                        <strong>Xuất bản thẳng lên GitHub Pages</strong> (lưu lâu dài &amp; công khai ngay trong thư viện)
+                      </span>
+                    </label>
+                  )}
+
                   {queuedFiles.length > 0 && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {queuedFiles.map((qf) => (
                         <div key={qf.id} className="relative border border-[#D7B875] rounded overflow-hidden bg-white">
-                          <img src={qf.previewUrl} alt={qf.title} className="w-full h-24 object-cover" />
+                          <img src={qf.previewUrl} alt={qf.title} className="w-full h-24 object-contain bg-[#F5EBD6]/60 p-0.5" />
                           <button
                             type="button"
                             onClick={() => setQueuedFiles((prev) => prev.filter((x) => x.id !== qf.id))}

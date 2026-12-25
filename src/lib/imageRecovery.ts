@@ -1,10 +1,25 @@
-import { getApp } from 'firebase/app';
-import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { getDownloadURL, getMetadata, getStorage, ref, uploadBytes } from 'firebase/storage';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { CommitteeMember, MediaItem, StaffAccount } from '../types.ts';
 import { logActivitySafe } from './db.ts';
 import { authFetch, db } from './firebase.ts';
+import {
+  assertExpectedDatabaseConfig,
+  assertValidOriginalDocId,
+  buildCommitteeMemberDocumentPayload,
+  buildMediaItemDocumentPayload,
+  type CommitteeMemberCreateDraft,
+  type MediaItemCreateDraft,
+} from './recoveryDocumentBuilder.ts';
+import {
+  getDriveAccessToken,
+  resolveCompatibleUrl,
+  sanitizeRefForPersistence,
+  storageRegistry,
+  type IntegrityCheckResult,
+  type ProviderStatus,
+  type StoredFileRef,
+} from './storage/index.ts';
 
 export const MAX_RECOVERY_IMAGE_BYTES = 1024 * 1024; // 1 MB exact
 
@@ -29,10 +44,9 @@ export const MISSING_IMAGE_TARGETS: RecoveryTargetDefinition[] = [
     legacyFileName: '1797329486979_03fdb83c.jpg',
     legacyUrl: '/uploads/public/1797329486979_03fdb83c.jpg',
     urlFields: ['fileUrl', 'thumbnailUrl'],
-    fallbackLabel: 'Công bố danh sách Ban Tế Tự Đình Thần Mỹ Thọ nhiệm kỳ 2026 - 2031 (TL-IMG-86734)',
+    fallbackLabel: 'Văn khấn Lễ Linh Thần - Bản Cảnh Thành Hoàng Đình (TL-IMG-86734)',
     usageLocations: [
-      { label: 'Trang chủ (tư liệu nổi bật)', route: '/' },
-      { label: 'Thư viện tư liệu số', route: '/thu-vien' },
+      { label: 'Thư viện tư liệu số (Văn bản Hán Nôm)', route: '/thu-vien' },
     ],
     adminTab: 'images',
     storagePrefix: 'public',
@@ -44,9 +58,10 @@ export const MISSING_IMAGE_TARGETS: RecoveryTargetDefinition[] = [
     legacyFileName: '1797329776437_4af10d04.jpg',
     legacyUrl: '/uploads/public/1797329776437_4af10d04.jpg',
     urlFields: ['fileUrl', 'thumbnailUrl'],
-    fallbackLabel: 'Văn khấn Lễ Linh Thần Bản Cảnh Thành Hòang Đình (TL-DOC-76525)',
+    fallbackLabel: 'Danh sách Ban Tế Tự Đình Thần Mỹ Thọ nhiệm kỳ 2026 - 2031 (mã hiện tại: 2996)',
     usageLocations: [
-      { label: 'Thư viện tư liệu số (nhóm Sắc phong & Hán Nôm)', route: '/thu-vien' },
+      { label: 'Trang chủ (tư liệu nổi bật)', route: '/' },
+      { label: 'Thư viện tư liệu số', route: '/thu-vien' },
     ],
     adminTab: 'images',
     storagePrefix: 'public',
@@ -58,7 +73,7 @@ export const MISSING_IMAGE_TARGETS: RecoveryTargetDefinition[] = [
     legacyFileName: '1797328423323_91d3fd3b.jpg',
     legacyUrl: '/uploads/public/1797328423323_91d3fd3b.jpg',
     urlFields: ['avatarUrl'],
-    fallbackLabel: 'Ảnh đại diện Ban Tế tự – Phó Trưởng Ban (Ngoại giao), Nhiệm kỳ 2026 - 2031',
+    fallbackLabel: 'Ảnh đại diện Ban Tế tự – Phó Trưởng Ban - Ngoại Giao, Nhiệm kỳ 2026 - 2031 (thứ tự 7)',
     usageLocations: [
       { label: 'Trang Giới thiệu (danh sách Ban Tế tự)', route: '/gioi-thieu' },
     ],
@@ -85,14 +100,11 @@ export interface UrlHealthStatus {
   detail: string;
 }
 
-export interface StorageReadinessResponse {
+export interface HybridStorageStatusSummary {
   ready: boolean;
-  status: 'bucket_not_found' | 'bucket_ready' | 'bucket_exists_restricted' | 'network_error';
-  bucket: string;
-  firebaseStorageHttpStatus?: number;
-  gcsHttpStatus?: number;
-  message: string;
-  legacyPresence: Array<{ fileName: string; existsInLocalStorage: boolean }>;
+  googleDrive: ProviderStatus;
+  githubPages: ProviderStatus;
+  youtubeEmbed: ProviderStatus;
   checkedAt: string;
 }
 
@@ -114,6 +126,28 @@ export interface JpegValidationResult {
   magicBytesHex: string;
   width?: number;
   height?: number;
+}
+
+export interface ProbeTestResult {
+  providerId: 'google_drive' | 'github_pages';
+  ok: boolean;
+  fileRef?: StoredFileRef;
+  integrity?: IntegrityCheckResult;
+  detail: string;
+  testedAtIso: string;
+}
+
+// Valid minimal 1x1 JPEG bytes (non-sensitive probe fixture, passes FF D8 FF magic-byte check)
+const PROBE_JPEG_BASE64 =
+  '/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
+
+function buildProbeJpegBlob(): Blob {
+  const binary = atob(PROBE_JPEG_BASE64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/jpeg' });
 }
 
 function getFileExtension(name: string): string {
@@ -244,10 +278,11 @@ export async function validateJpegFileClient(file: File): Promise<JpegValidation
   };
 }
 
-export async function probeImageUrlHealth(url: string): Promise<UrlHealthStatus> {
-  if (!url) {
+export async function probeImageUrlHealth(rawUrl: string): Promise<UrlHealthStatus> {
+  if (!rawUrl) {
     return { state: 'missing_404', detail: 'Bản ghi chưa có đường dẫn ảnh.' };
   }
+  const url = resolveCompatibleUrl(rawUrl);
   try {
     const resp = await fetch(url, { method: 'GET', cache: 'no-store' });
     const contentType = (resp.headers.get('content-type') || '').toLowerCase();
@@ -347,13 +382,45 @@ export async function loadLiveMissingImageTargets(): Promise<LiveTargetRecord[]>
   return results;
 }
 
-export async function checkPersistentStorageStatus(): Promise<StorageReadinessResponse> {
-  const resp = await authFetch('/api/recovery/storage-status');
-  const data = (await resp.json()) as StorageReadinessResponse & { error?: string };
-  if (!resp.ok && data.status !== 'network_error') {
-    throw new Error(data.error || 'Không thể kiểm tra trạng thái Firebase Storage.');
-  }
-  return data;
+export async function checkHybridStorageStatus(): Promise<HybridStorageStatusSummary> {
+  const token = getDriveAccessToken() || undefined;
+  const statuses = await storageRegistry.checkAllStatuses({ driveAccessToken: token });
+  const nowIso = new Date().toISOString();
+
+  const googleDrive =
+    statuses.find((s) => s.providerId === 'google_drive') || {
+      providerId: 'google_drive' as const,
+      ready: false,
+      label: 'Google Drive (Kho gốc & Nội bộ)',
+      detail: 'Chưa khởi tạo bộ điều hợp Google Drive.',
+      checkedAtIso: nowIso,
+    };
+
+  const githubPages =
+    statuses.find((s) => s.providerId === 'github_pages') || {
+      providerId: 'github_pages' as const,
+      ready: false,
+      label: 'GitHub Pages (Hiển thị công khai)',
+      detail: 'Chưa khởi tạo bộ điều hợp GitHub Pages.',
+      checkedAtIso: nowIso,
+    };
+
+  const youtubeEmbed =
+    statuses.find((s) => s.providerId === 'youtube_embed') || {
+      providerId: 'youtube_embed' as const,
+      ready: true,
+      label: 'YouTube (Video tư liệu & Lễ hội)',
+      detail: 'Nhúng qua youtube-nocookie.com.',
+      checkedAtIso: nowIso,
+    };
+
+  return {
+    ready: googleDrive.ready && githubPages.ready,
+    googleDrive,
+    githubPages,
+    youtubeEmbed,
+    checkedAt: nowIso,
+  };
 }
 
 export async function validateJpegOnServer(file: File): Promise<{
@@ -380,51 +447,184 @@ export async function validateJpegOnServer(file: File): Promise<{
   return data;
 }
 
-export async function verifyRemoteJpegOnServer(
-  url: string,
-  expectedSha256: string,
-  expectedSizeBytes: number,
-): Promise<{ verified: boolean; httpStatus?: number; contentType?: string; sizeBytes?: number }> {
-  const resp = await authFetch('/api/recovery/verify-remote-url', {
-    method: 'POST',
-    body: JSON.stringify({ url, expectedSha256, expectedSizeBytes }),
-  });
-  const data = (await resp.json()) as {
-    verified: boolean;
-    httpStatus?: number;
-    contentType?: string;
-    sizeBytes?: number;
-    error?: string;
-  };
-  if (!resp.ok || !data.verified) {
-    throw new Error(data.error || 'Không thể xác minh tệp ảnh sau khi tải lên Firebase Storage.');
+/**
+ * Harmless probe upload + readback + SHA-256 verification on Google Drive.
+ * Writes ONLY to DINH_MY_THO_DIGITAL_ARCHIVE/04_BACKUPS/probe and NEVER touches Firestore.
+ */
+export async function runGoogleDriveProbeTest(): Promise<ProbeTestResult> {
+  const nowIso = new Date().toISOString();
+  const driveAdapter = storageRegistry.require('google_drive');
+  const token = getDriveAccessToken();
+  if (!token) {
+    return {
+      providerId: 'google_drive',
+      ok: false,
+      detail: 'Vui lòng bấm "Kết nối Google Drive" trước khi chạy kiểm thử tệp thử nghiệm.',
+      testedAtIso: nowIso,
+    };
   }
-  return data;
+  try {
+    const probeBlob = buildProbeJpegBlob();
+    const probeName = `probe_${Date.now()}.jpg`;
+    const fileRef = await driveAdapter.upload(probeBlob, {
+      fileName: probeName,
+      mimeType: 'image/jpeg',
+      targetPath: `probe/${probeName}`,
+      visibility: 'internal',
+      assetRole: 'backup',
+      isApprovedForPublish: false,
+      accessToken: token,
+      metadata: { purpose: 'hybrid_zero_cost_probe' },
+    });
+    const integrity = await driveAdapter.verifyIntegrity(fileRef, { accessToken: token });
+    return {
+      providerId: 'google_drive',
+      ok: integrity.ok,
+      fileRef,
+      integrity,
+      detail: integrity.ok
+        ? `Kiểm thử thành công: đã tải ${probeName} (${fileRef.sizeBytes} byte) lên Drive và xác nhận SHA-256 khớp (${fileRef.sha256.slice(0, 12)}…). Không thay đổi Firestore.`
+        : integrity.detail,
+      testedAtIso: nowIso,
+    };
+  } catch (err) {
+    return {
+      providerId: 'google_drive',
+      ok: false,
+      detail: err instanceof Error ? err.message : 'Kiểm thử Google Drive thất bại.',
+      testedAtIso: nowIso,
+    };
+  }
+}
+
+async function verifyGitHubWithDeployWait(
+  fileRef: StoredFileRef,
+  onProgress?: (msg: string) => void,
+): Promise<IntegrityCheckResult> {
+  const githubAdapter = storageRegistry.require('github_pages');
+  const maxAttempts = 12; // ~96 seconds max wait for GitHub Pages deployment
+  const intervalMs = 8000;
+  let lastResult: IntegrityCheckResult = {
+    ok: false,
+    detail: 'Chưa thể xác minh URL GitHub Pages.',
+  };
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    lastResult = await githubAdapter.verifyIntegrity(fileRef);
+    if (lastResult.ok) return lastResult;
+    // Stop immediately on non-404 errors (e.g., SHA-256 mismatch, wrong Content-Type, SSRF block)
+    if (lastResult.httpStatus !== 404 || attempt === maxAttempts) {
+      return lastResult;
+    }
+    onProgress?.(
+      `GitHub Pages đang triển khai tệp mới (lần ${attempt}/${maxAttempts}, HTTP 404). Tự động kiểm tra lại sau 8 giây...`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return lastResult;
 }
 
 /**
- * Full strict recovery pipeline:
- * 1. Re-check Firebase Storage bucket readiness (stops immediately if not set up — NO ephemeral disk fallback).
- * 2. Double-check untouched original JPEG via server memory-only validator (ext, MIME, magic bytes, <=1MB, SHA-256).
- * 3. Upload unmodified original File to Firebase Storage without overwriting existing object.
- * 4. Read back uploaded URL via server to confirm HTTP 200, image/jpeg, magic bytes FF D8 FF, exact size & SHA-256.
- * 5. Update ONLY the target URL field(s) in Firestore (preserving createdAt, docId, and all other metadata).
- * 6. Record immutable audit trail in activity_logs.
+ * Harmless probe upload + readback + SHA-256 verification on GitHub Pages.
+ * Writes ONLY to public/probe/probe_<ts>.jpg and NEVER touches Firestore.
  */
-export async function executeSafeImageRecovery(params: {
+export async function runGitHubPagesProbeTest(
+  onProgress?: (msg: string) => void,
+): Promise<ProbeTestResult> {
+  const nowIso = new Date().toISOString();
+  const githubAdapter = storageRegistry.require('github_pages');
+  try {
+    const status = await githubAdapter.checkStatus();
+    if (!status.ready) {
+      return {
+        providerId: 'github_pages',
+        ok: false,
+        detail: status.detail,
+        testedAtIso: nowIso,
+      };
+    }
+    const probeBlob = buildProbeJpegBlob();
+    const probeName = `probe_${Date.now()}.jpg`;
+    const fileRef = await githubAdapter.upload(probeBlob, {
+      fileName: probeName,
+      mimeType: 'image/jpeg',
+      targetPath: `public/probe/${probeName}`,
+      visibility: 'public',
+      assetRole: 'public_display',
+      isApprovedForPublish: true,
+      metadata: { purpose: 'hybrid_zero_cost_probe' },
+    });
+    const integrity = await verifyGitHubWithDeployWait(fileRef, onProgress);
+    return {
+      providerId: 'github_pages',
+      ok: integrity.ok,
+      fileRef,
+      integrity,
+      detail: integrity.ok
+        ? `Kiểm thử thành công: đã xuất bản ${fileRef.storagePath} và xác nhận URL công khai khớp SHA-256. Không thay đổi Firestore.`
+        : `Đã commit tệp thử nghiệm tại ${fileRef.storagePath} nhưng bước đọc lại báo: ${integrity.detail}`,
+      testedAtIso: nowIso,
+    };
+  } catch (err) {
+    return {
+      providerId: 'github_pages',
+      ok: false,
+      detail: err instanceof Error ? err.message : 'Kiểm thử GitHub Pages thất bại.',
+      testedAtIso: nowIso,
+    };
+  }
+}
+
+export interface PreparedRecoveryAssets {
+  driveRef: StoredFileRef;
+  githubRef: StoredFileRef;
+  publicUrl: string;
+  sha256: string;
+  sizeBytes: number;
+  originalFileName: string;
+  mimeType: string;
+  verifiedAtIso: string;
+}
+
+/**
+ * PHASE 1 (Steps 1–6 ONLY — NEVER writes to Firestore!):
+ * 1. Verify target Firebase Project ID & Firestore Database ID match expected configuration.
+ * 2. Verify BOTH Google Drive (RAM OAuth session) and GitHub Pages (server Secrets) are ready.
+ * 3. Re-validate untouched original JPEG via server memory-only validator (ext, MIME, magic bytes, <=1MB, SHA-256).
+ * 4. Archive master original (untouched bytes) to Google Drive (01_MASTER_ORIGINALS/recovered) — anti-overwrite.
+ * 5. Verify master original integrity on Google Drive (SHA-256 + size).
+ * 6. Publish approved public display copy to GitHub Pages (public/recovered) — anti-overwrite, wait & verify SHA-256.
+ * STOPS cleanly after Step 6 so admin can review the complete preview before separately confirming any Firestore write.
+ */
+export async function prepareVerifiedRecoveryAssets(params: {
   record: LiveTargetRecord;
   file: File;
   validation: JpegValidationResult;
   actor: StaffAccount;
   onStep?: (stepText: string) => void;
-}): Promise<{ newUrl: string; storagePath: string }> {
+}): Promise<PreparedRecoveryAssets> {
   const { record, file, validation, actor, onStep } = params;
 
-  // Step 1: Verify persistent storage readiness
-  onStep?.('Đang kiểm tra trạng thái Firebase Storage bền vững...');
-  const storageStatus = await checkPersistentStorageStatus();
-  if (!storageStatus.ready) {
-    throw new Error(storageStatus.message);
+  // Step 0: Guard against writing assets for an unverified database
+  assertExpectedDatabaseConfig(
+    firebaseConfig.projectId,
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId,
+  );
+  assertValidOriginalDocId(record.target.docId);
+
+  // Step 1: Verify Hybrid storage readiness (stops immediately — NO ./storage or Blaze fallback)
+  onStep?.('Đang kiểm tra sẵn sàng Google Drive và GitHub Pages...');
+  const status = await checkHybridStorageStatus();
+  if (!status.googleDrive.ready) {
+    throw new Error(`Google Drive chưa sẵn sàng: ${status.googleDrive.detail}`);
+  }
+  if (!status.githubPages.ready) {
+    throw new Error(`GitHub Pages chưa sẵn sàng: ${status.githubPages.detail}`);
+  }
+
+  const driveToken = getDriveAccessToken();
+  if (!driveToken) {
+    throw new Error('Phiên Google Drive không còn trong bộ nhớ RAM. Vui lòng kết nối lại Google Drive.');
   }
 
   // Step 2: Re-validate exact original bytes on server (memory-only, no disk write)
@@ -432,89 +632,215 @@ export async function executeSafeImageRecovery(params: {
   const serverCheck = await validateJpegOnServer(file);
   const expectedSha256 = serverCheck.sha256 || validation.sha256;
 
-  // Step 3: Upload unmodified original JPEG to Firebase Storage (never overwrite an existing object)
-  onStep?.('Đang tải ảnh gốc lên Firebase Storage...');
-  const storage = getStorage(getApp(), `gs://${firebaseConfig.storageBucket}`);
-  const targetObjectPath = `${record.target.storagePrefix}/recovered/${record.target.legacyFileName}`;
-  const storageRef = ref(storage, targetObjectPath);
+  // Step 3: Archive master original to Google Drive
+  onStep?.('Đang lưu trữ bản gốc lên Google Drive (01_MASTER_ORIGINALS)...');
+  const driveAdapter = storageRegistry.selectForUpload({
+    visibility: 'archive',
+    assetRole: 'master_original',
+    isApprovedForPublish: false,
+  });
+  const driveRef = await driveAdapter.upload(file, {
+    fileName: record.target.legacyFileName,
+    mimeType: 'image/jpeg',
+    targetPath: `recovered/${record.target.legacyFileName}`,
+    visibility: 'archive',
+    assetRole: 'master_original',
+    isApprovedForPublish: false,
+    legacyUrl: record.currentUrl,
+    accessToken: driveToken,
+    metadata: {
+      collection: record.target.collectionName,
+      docId: record.target.docId,
+      originalName: file.name,
+      recoveredBy: actor.uid,
+    },
+  });
 
-  // Refuse to overwrite if an object already exists at that path
-  let alreadyExists = false;
-  try {
-    await getMetadata(storageRef);
-    alreadyExists = true;
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code && code !== 'storage/object-not-found') {
-      throw new Error(
-        `Không thể xác minh quyền ghi trên Firebase Storage (${code}). Đã dừng thao tác để bảo toàn dữ liệu.`,
-      );
-    }
-  }
-
-  const finalObjectPath = alreadyExists
-    ? `${record.target.storagePrefix}/recovered/${Date.now()}_${record.target.legacyFileName}`
-    : targetObjectPath;
-  const finalRef = ref(storage, finalObjectPath);
-
-  try {
-    await uploadBytes(finalRef, file, {
-      contentType: 'image/jpeg',
-      cacheControl: 'public, max-age=31536000',
-      customMetadata: {
-        recoveredForCollection: record.target.collectionName,
-        recoveredForDocId: record.target.docId,
-        legacyUrl: record.currentUrl,
-        originalFileName: file.name,
-        sha256: expectedSha256,
-        recoveredByUid: actor.uid,
-      },
-    });
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
+  // Step 4: Verify master original integrity on Google Drive
+  onStep?.('Đang xác minh toàn vẹn SHA-256 của bản gốc trên Google Drive...');
+  const driveCheck = await driveAdapter.verifyIntegrity(driveRef, { accessToken: driveToken });
+  if (!driveCheck.ok) {
     throw new Error(
-      `Không thể tải ảnh lên Firebase Storage${code ? ` (${code})` : ''}. Vui lòng kiểm tra Storage Rules và quyền ghi trên Firebase Console. Đã dừng thao tác (không lưu tạm lên Cloud Run).`,
+      `Xác minh bản gốc trên Google Drive thất bại: ${driveCheck.detail}. Dữ liệu Firestore chưa bị thay đổi.`,
     );
   }
 
-  // Step 4: Obtain download URL and read back to verify intact JPEG bytes
-  onStep?.('Đang đọc lại tệp từ Firebase Storage để xác nhận toàn vẹn JPEG...');
-  const newUrl = await getDownloadURL(finalRef);
-  await verifyRemoteJpegOnServer(newUrl, expectedSha256, file.size);
+  // Step 5: Publish approved public display copy to GitHub Pages
+  onStep?.('Đang xuất bản bản hiển thị công khai lên GitHub Pages...');
+  const githubAdapter = storageRegistry.selectForUpload({
+    visibility: 'public',
+    assetRole: 'public_display',
+    isApprovedForPublish: true,
+  });
+  const githubPath = `public/recovered/${record.target.legacyFileName}`;
+  const githubRef = await githubAdapter.upload(file, {
+    fileName: record.target.legacyFileName,
+    mimeType: 'image/jpeg',
+    targetPath: githubPath,
+    visibility: 'public',
+    assetRole: 'public_display',
+    isApprovedForPublish: true,
+    legacyUrl: record.currentUrl,
+    metadata: {
+      collection: record.target.collectionName,
+      docId: record.target.docId,
+      driveAssetId: driveRef.assetId,
+    },
+  });
 
-  // Step 5: Update ONLY URL fields in the existing Firestore document (preserve createdAt, docId, all metadata)
-  onStep?.('Đang cập nhật đường dẫn ảnh mới vào bản ghi Firestore hiện hữu...');
+  // Step 6: Verify public URL on GitHub Pages (waits smoothly for Pages build deployment)
+  onStep?.('Đang chờ GitHub Pages triển khai và xác nhận toàn vẹn JPEG...');
+  const ghCheck = await verifyGitHubWithDeployWait(githubRef, onStep);
+  if (!ghCheck.ok || !githubRef.publicUrl) {
+    throw new Error(
+      `Đã lưu bản gốc lên Drive (${driveRef.externalId}) và commit lên GitHub (${githubRef.storagePath}), nhưng xác minh URL công khai chưa đạt: ${ghCheck.detail}. Firestore CHƯA bị cập nhật để bảo toàn liên kết cũ.`,
+    );
+  }
+
+  return {
+    driveRef,
+    githubRef,
+    publicUrl: githubRef.publicUrl,
+    sha256: expectedSha256,
+    sizeBytes: file.size,
+    originalFileName: file.name,
+    mimeType: 'image/jpeg',
+    verifiedAtIso: new Date().toISOString(),
+  };
+}
+
+/**
+ * PHASE 2A (Existing document ONLY): Updates ONLY URL fields on an existing Firestore document.
+ * Strictly refuses if document does not exist or database identity does not match.
+ */
+export async function commitExistingDocumentUrlUpdate(params: {
+  record: LiveTargetRecord;
+  assets: PreparedRecoveryAssets;
+  actor: StaffAccount;
+}): Promise<void> {
+  const { record, assets, actor } = params;
+  assertExpectedDatabaseConfig(
+    firebaseConfig.projectId,
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId,
+  );
+  assertValidOriginalDocId(record.target.docId);
+
   const docRef = doc(db, record.target.collectionName, record.target.docId);
+  const currentSnap = await getDoc(docRef);
+  if (!currentSnap.exists()) {
+    throw new Error(
+      `Không tìm thấy document ${record.target.collectionName}/${record.target.docId} để cập nhật. Vui lòng dùng chế độ tạo mới đúng ID gốc.`,
+    );
+  }
+
   if (record.target.collectionName === 'media_items') {
     await updateDoc(docRef, {
-      fileUrl: newUrl,
-      thumbnailUrl: newUrl,
+      fileUrl: assets.publicUrl,
+      thumbnailUrl: assets.publicUrl,
       mimeType: 'image/jpeg',
-      fileSizeBytes: file.size,
+      fileSizeBytes: assets.sizeBytes,
       updatedAt: serverTimestamp(),
     });
   } else {
     await updateDoc(docRef, {
-      avatarUrl: newUrl,
+      avatarUrl: assets.publicUrl,
       updatedAt: serverTimestamp(),
     });
   }
 
-  // Step 6: Record immutable activity log
-  const summary = `Khôi phục ảnh gốc "${file.name}" (${file.size.toLocaleString('vi-VN')} byte) cho ${record.target.collectionName}/${record.target.docId} vào ${finalObjectPath}. URL cũ: ${record.currentUrl}.`.slice(
-    0,
-    490,
-  );
+  const safeDriveMeta = sanitizeRefForPersistence({
+    externalId: assets.driveRef.externalId,
+    sha256: assets.sha256,
+  });
+  const summary =
+    `Khôi phục ảnh (cập nhật URL) "${assets.originalFileName}" (${assets.sizeBytes.toLocaleString('vi-VN')} byte, SHA-256: ${assets.sha256.slice(0, 12)}…) cho ${record.target.collectionName}/${record.target.docId}. Drive: ${String(safeDriveMeta['externalId'])}. GitHub: ${assets.githubRef.storagePath}. URL cũ: ${record.currentUrl}.`.slice(
+      0,
+      490,
+    );
   await logActivitySafe({
     actorUid: actor.uid,
     actorName: actor.displayName,
     actorRole: actor.role,
-    action: 'Khôi phục ảnh tư liệu bị mất',
+    action: 'Khôi phục ảnh tư liệu (Hybrid)',
     entityType: record.target.collectionName,
     entityId: record.target.docId,
     result: 'success',
     summary,
   });
+}
 
-  return { newUrl, storagePath: finalObjectPath };
+/**
+ * PHASE 2B (Missing document ONLY): Creates a NEW document using the EXACT original Document ID.
+ * Strictly refuses to overwrite if the document already exists or if database identity does not match.
+ */
+export async function commitCreateOriginalDocument(params: {
+  record: LiveTargetRecord;
+  assets: PreparedRecoveryAssets;
+  actor: StaffAccount;
+  mediaDraft?: MediaItemCreateDraft;
+  committeeDraft?: CommitteeMemberCreateDraft;
+}): Promise<void> {
+  const { record, assets, actor, mediaDraft, committeeDraft } = params;
+  assertExpectedDatabaseConfig(
+    firebaseConfig.projectId,
+    (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId,
+  );
+  assertValidOriginalDocId(record.target.docId);
+
+  const docRef = doc(db, record.target.collectionName, record.target.docId);
+  const existingSnap = await getDoc(docRef);
+  if (existingSnap.exists()) {
+    throw new Error(
+      `Document ${record.target.collectionName}/${record.target.docId} đã tồn tại trong Firestore. Đã chặn ghi đè — vui lòng tải lại trạng thái để dùng chế độ cập nhật URL.`,
+    );
+  }
+
+  if (record.target.collectionName === 'media_items') {
+    if (!mediaDraft) {
+      throw new Error('Thiếu biểu mẫu metadata bắt buộc cho media_items.');
+    }
+    const payload = buildMediaItemDocumentPayload({
+      draft: mediaDraft,
+      publicUrl: assets.publicUrl,
+      fileSizeBytes: assets.sizeBytes,
+      mimeType: assets.mimeType,
+      managerUid: actor.uid,
+      managerName: actor.displayName,
+      createdAtValue: serverTimestamp(),
+      updatedAtValue: serverTimestamp(),
+    });
+    await setDoc(docRef, payload);
+  } else {
+    if (!committeeDraft) {
+      throw new Error('Thiếu biểu mẫu metadata bắt buộc cho committee_members.');
+    }
+    const payload = buildCommitteeMemberDocumentPayload({
+      draft: committeeDraft,
+      avatarUrl: assets.publicUrl,
+      createdByUid: actor.uid,
+      createdAtValue: serverTimestamp(),
+      updatedAtValue: serverTimestamp(),
+    });
+    await setDoc(docRef, payload);
+  }
+
+  const safeDriveMeta = sanitizeRefForPersistence({
+    externalId: assets.driveRef.externalId,
+    sha256: assets.sha256,
+  });
+  const summary =
+    `Tạo mới đúng ID gốc ${record.target.collectionName}/${record.target.docId} (Hybrid). Ảnh "${assets.originalFileName}" (${assets.sizeBytes.toLocaleString('vi-VN')} byte, SHA-256: ${assets.sha256.slice(0, 12)}…). Drive: ${String(safeDriveMeta['externalId'])}. GitHub: ${assets.githubRef.storagePath}.`.slice(
+      0,
+      490,
+    );
+  await logActivitySafe({
+    actorUid: actor.uid,
+    actorName: actor.displayName,
+    actorRole: actor.role,
+    action: 'Tạo document khôi phục đúng ID gốc',
+    entityType: record.target.collectionName,
+    entityId: record.target.docId,
+    result: 'success',
+    summary,
+  });
 }

@@ -369,6 +369,17 @@
       },
       "required": ["fullName", "position", "termLabel", "termStartYear", "isCurrentTerm", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
     },
+    "CommitteePrivateContact": {
+      "title": "CommitteePrivateContact",
+      "description": "Thông tin liên hệ nội bộ (PII) của thành viên Ban Tế tự, tách riêng khỏi bản công khai committee_members",
+      "type": "object",
+      "properties": {
+        "contactInfo": { "type": "string", "maxLength": 160 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contactInfo", "updatedByUid", "updatedAt"]
+    },
     "BenefactorPartner": {
       "title": "BenefactorPartner",
       "description": "Danh sách Mạnh thường quân, Cơ quan và Cá nhân có liên quan với Đình Thần Mỹ Thọ",
@@ -461,7 +472,11 @@
     },
     "/committee_members/{memberId}": {
       "schema": { "$ref": "#/entities/CommitteeMember" },
-      "description": "Danh sách Ban Tế tự qua các nhiệm kỳ"
+      "description": "Danh sách Ban Tế tự qua các nhiệm kỳ (không chứa SĐT/PII mới)"
+    },
+    "/committee_private_contacts/{memberId}": {
+      "schema": { "$ref": "#/entities/CommitteePrivateContact" },
+      "description": "Liên hệ nội bộ Ban Tế tự — chỉ Ban Quản lý và Quản trị viên cao nhất được truy cập"
     },
     "/benefactors_partners/{partnerId}": {
       "schema": { "$ref": "#/entities/BenefactorPartner" },

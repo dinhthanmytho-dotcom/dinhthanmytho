@@ -3,6 +3,8 @@ import { Eye, FileDown, RotateCcw, ScrollText, X, ZoomIn, ZoomOut } from 'lucide
 import type { SacPhongRecord } from '../../types.ts';
 import { VERIFICATION_LABELS } from '../../types.ts';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
+import { richTextToPlainText } from '../../lib/richText.ts';
 
 const DOC_TYPE_LABELS: Record<SacPhongRecord['docType'], string> = {
   sac_phong: 'Sắc phong',
@@ -58,11 +60,11 @@ export function SacPhongPage({
               className="bg-[#FFFFFF] border border-[#D7B875]/55 rounded-lg overflow-hidden flex flex-col"
             >
               {rec.originalImageUrl && (
-                <div className="relative aspect-[16/10] bg-[#332A23]/5 overflow-hidden border-b border-[#D7B875]/35">
+                <div className="relative aspect-[16/10] bg-[#F5EBD6]/55 p-2 flex items-center justify-center overflow-hidden border-b border-[#D7B875]/35">
                   <ResilientImage
                     src={rec.originalImageUrl}
                     alt={rec.title}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain"
                     fallbackTitle={rec.title}
                   />
                 </div>
@@ -70,8 +72,8 @@ export function SacPhongPage({
 
               <div className="p-6 flex-1 flex flex-col space-y-4">
                 <div>
-                  <p className="text-xs font-mono-code text-[#7D1F25]">
-                    {rec.docCode} · {DOC_TYPE_LABELS[rec.docType]} · {VERIFICATION_LABELS[rec.verificationStatus]}
+                  <p className="text-xs font-medium text-[#7D1F25]">
+                    {DOC_TYPE_LABELS[rec.docType]} · {VERIFICATION_LABELS[rec.verificationStatus]}
                   </p>
                   <h3 className="font-serif-heritage text-2xl font-semibold text-[#332A23] mt-1">
                     {rec.title}
@@ -80,7 +82,7 @@ export function SacPhongPage({
 
                 {rec.description && (
                   <p className="text-sm text-[#493326] leading-relaxed line-clamp-3">
-                    {rec.description}
+                    {richTextToPlainText(rec.description)}
                   </p>
                 )}
 
@@ -135,8 +137,8 @@ export function SacPhongPage({
           <div className="bg-[#FBF8F0] border border-[#D7B875]/60 rounded-lg max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 bg-[#F5EBD6] border-b border-[#D7B875]/45 flex items-center justify-between gap-4">
               <div>
-                <p className="text-xs font-mono-code text-[#7D1F25]">
-                  {selected.docCode} · {DOC_TYPE_LABELS[selected.docType]}
+                <p className="text-xs font-medium text-[#7D1F25]">
+                  {DOC_TYPE_LABELS[selected.docType]}
                 </p>
                 <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23]">
                   {selected.title}
@@ -153,7 +155,7 @@ export function SacPhongPage({
                     >
                       <ZoomOut className="w-4 h-4" />
                     </button>
-                    <span className="text-xs font-mono-code w-12 text-center">{Math.round(zoom * 100)}%</span>
+                    <span className="text-xs tabular-nums w-12 text-center">{Math.round(zoom * 100)}%</span>
                     <button
                       type="button"
                       onClick={() => setZoom((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
@@ -248,9 +250,12 @@ export function SacPhongPage({
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7D1F25] mb-1">
                     Bản dịch tiếng Việt
                   </h4>
-                  <div className="p-3.5 bg-[#FFFFFF] border border-[#D7B875]/45 rounded-md leading-relaxed whitespace-pre-line">
-                    {selected.vietnameseTranslation ||
-                      'Nội dung dịch nghĩa đang được Ban Quản lý và chuyên gia Hán Nôm thẩm định, chưa công bố chính thức.'}
+                  <div className="p-3.5 bg-[#FFFFFF] border border-[#D7B875]/45 rounded-md leading-relaxed">
+                    {selected.vietnameseTranslation ? (
+                      <RichTextContent content={selected.vietnameseTranslation} />
+                    ) : (
+                      'Nội dung dịch nghĩa đang được Ban Quản lý và chuyên gia Hán Nôm thẩm định, chưa công bố chính thức.'
+                    )}
                   </div>
                 </div>
 

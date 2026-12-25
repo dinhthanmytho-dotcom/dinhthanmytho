@@ -116,6 +116,10 @@ export function ResilientImage({
 }) {
   const [failed, setFailed] = React.useState(false);
 
+  React.useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   if (!src || failed) {
     return <MediaFallbackBox kind="image" title={fallbackTitle || alt} className={className} />;
   }

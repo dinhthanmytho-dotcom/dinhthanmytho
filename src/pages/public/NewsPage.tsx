@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, FileText, Search } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Search } from 'lucide-react';
 import type { Article, ArticleType } from '../../types.ts';
 import { ARTICLE_TYPE_LABELS } from '../../types.ts';
 import { formatDateOnlyVi } from '../../lib/errorMessages.ts';
+import { downloadMediaFile } from '../../lib/uploadClient.ts';
+import { richTextToPlainText } from '../../lib/richText.ts';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
 
 export function NewsPage({
   articles,
@@ -15,6 +18,21 @@ export function NewsPage({
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | ArticleType>('all');
   const [activeArticle, setActiveArticle] = useState<Article | null>(null);
+  const [downloadingCover, setDownloadingCover] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+
+  const handleDownloadCover = async (art: Article) => {
+    if (!art.coverImageUrl || downloadingCover) return;
+    setDownloadingCover(true);
+    setDownloadError('');
+    try {
+      await downloadMediaFile(art.coverImageUrl, art.title);
+    } catch {
+      setDownloadError('Chưa thể tải ảnh bìa bài viết này.');
+    } finally {
+      setDownloadingCover(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -24,7 +42,7 @@ export function NewsPage({
       return (
         a.title.toLowerCase().includes(q) ||
         (a.summary || '').toLowerCase().includes(q) ||
-        a.content.toLowerCase().includes(q)
+        richTextToPlainText(a.content).toLowerCase().includes(q)
       );
     });
   }, [articles, search, selectedType]);
@@ -65,17 +83,30 @@ export function NewsPage({
           </header>
 
           {activeArticle.coverImageUrl && (
-            <ResilientImage
-              src={activeArticle.coverImageUrl}
-              alt={activeArticle.title}
-              className="w-full max-h-[460px] object-cover rounded-md border border-[#D7B875]/40"
-              fallbackTitle={activeArticle.title}
-            />
+            <div className="bg-[#F5EBD6]/50 rounded-md border border-[#D7B875]/40 p-2 sm:p-3 flex flex-col items-center justify-center gap-2.5">
+              <ResilientImage
+                src={activeArticle.coverImageUrl}
+                alt={activeArticle.title}
+                className="w-full h-auto max-h-[600px] object-contain rounded"
+                fallbackTitle={activeArticle.title}
+              />
+              <button
+                type="button"
+                disabled={downloadingCover}
+                onClick={() => handleDownloadCover(activeArticle)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#A77B38]/70 bg-[#FBF8F0] hover:bg-[#F5EBD6] text-xs font-medium text-[#493326] transition-colors disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5 text-[#7D1F25]" />
+                <span>{downloadingCover ? 'Đang tải...' : 'Tải ảnh'}</span>
+              </button>
+              {downloadError && <p className="text-[11px] text-[#7D1F25]">{downloadError}</p>}
+            </div>
           )}
 
-          <div className="text-base text-[#332A23] leading-[1.8] whitespace-pre-line">
-            {activeArticle.content}
-          </div>
+          <RichTextContent
+            content={activeArticle.content}
+            className="text-base text-[#332A23] leading-[1.8]"
+          />
 
           {activeArticle.source && (
             <footer className="pt-4 border-t border-[#D7B875]/35 text-xs text-[#493326]/80">
@@ -156,12 +187,14 @@ export function NewsPage({
               className="cursor-pointer bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg overflow-hidden hover:border-[#7D1F25] transition-colors flex flex-col"
             >
               {art.coverImageUrl && (
-                <ResilientImage
-                  src={art.coverImageUrl}
-                  alt={art.title}
-                  className="w-full h-48 object-cover"
-                  fallbackTitle={art.title}
-                />
+                <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
+                  <ResilientImage
+                    src={art.coverImageUrl}
+                    alt={art.title}
+                    className="w-full h-full object-contain"
+                    fallbackTitle={art.title}
+                  />
+                </div>
               )}
               <div className="p-5 flex-1 flex flex-col">
                 <div className="text-xs text-[#493326]/75 mb-1.5">
@@ -177,7 +210,7 @@ export function NewsPage({
                   {art.title}
                 </h3>
                 <p className="text-sm text-[#493326]/85 line-clamp-3 leading-relaxed flex-1">
-                  {art.summary || art.content}
+                  {art.summary || richTextToPlainText(art.content)}
                 </p>
                 <span className="mt-4 text-xs font-semibold text-[#7D1F25]">
                   Đọc chi tiết →

@@ -3,6 +3,7 @@ import { BookOpen, ExternalLink, Landmark } from 'lucide-react';
 import type { HistoryMilestone } from '../../types.ts';
 import { VERIFICATION_LABELS } from '../../types.ts';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
 
 export function HistoryPage({
   milestones,
@@ -68,17 +69,20 @@ export function HistoryPage({
                 </div>
 
                 {m.imageUrl && (
-                  <ResilientImage
-                    src={m.imageUrl}
-                    alt={m.title}
-                    className="w-full max-h-80 object-cover rounded-md border border-[#D7B875]/30"
-                    fallbackTitle={m.title}
-                  />
+                  <div className="bg-[#F5EBD6]/50 p-2 rounded-md border border-[#D7B875]/35 flex items-center justify-center">
+                    <ResilientImage
+                      src={m.imageUrl}
+                      alt={m.title}
+                      className="w-full h-auto max-h-[520px] object-contain rounded"
+                      fallbackTitle={m.title}
+                    />
+                  </div>
                 )}
 
-                <div className="text-sm sm:text-base text-[#332A23] leading-relaxed whitespace-pre-line">
-                  {m.content}
-                </div>
+                <RichTextContent
+                  content={m.content}
+                  className="text-sm sm:text-base text-[#332A23] leading-relaxed"
+                />
 
                 {(m.source || m.referenceDocUrl) && (
                   <div className="pt-3 border-t border-[#D7B875]/30 text-xs text-[#493326]/85 flex flex-wrap items-center justify-between gap-3">

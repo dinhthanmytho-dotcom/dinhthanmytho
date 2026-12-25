@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookMarked, Flame } from 'lucide-react';
+import { BookMarked, FileDown, Flame } from 'lucide-react';
 import type { DeityRecord } from '../../types.ts';
 import {
   DEITY_TYPE_LABELS,
@@ -7,6 +7,7 @@ import {
   VERIFICATION_LABELS,
 } from '../../types.ts';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { RichTextContent } from '../../components/RichTextContent.tsx';
 
 export function DeityPage({
   records,
@@ -102,31 +103,54 @@ export function DeityPage({
                 )}
               </div>
 
-              <div className="text-base text-[#332A23] leading-relaxed whitespace-pre-line">
-                {rec.content}
-              </div>
+              <RichTextContent
+                content={rec.content}
+                className="text-base text-[#332A23] leading-relaxed"
+              />
 
               {rec.ritualNotes && (
                 <div className="bg-[#F5EBD6]/55 border border-[#D7B875]/50 rounded-md p-4">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7D1F25] mb-1.5">
                     Ghi chú nghi thức truyền thống
                   </h4>
-                  <p className="text-sm text-[#493326] leading-relaxed whitespace-pre-line">
-                    {rec.ritualNotes}
-                  </p>
+                  <RichTextContent
+                    content={rec.ritualNotes}
+                    className="text-sm text-[#493326] leading-relaxed"
+                  />
                 </div>
               )}
 
               {rec.imageUrls && rec.imageUrls.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
                   {rec.imageUrls.map((imgUrl, idx) => (
-                    <ResilientImage
+                    <div
                       key={`${rec.id}_img_${idx}`}
-                      src={imgUrl}
-                      alt={`${rec.title} - ảnh ${idx + 1}`}
-                      className="w-full h-48 object-cover rounded-md border border-[#D7B875]/40"
-                      fallbackTitle={rec.title}
-                    />
+                      className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center rounded-md border border-[#D7B875]/40"
+                    >
+                      <ResilientImage
+                        src={imgUrl}
+                        alt={`${rec.title} - ảnh ${idx + 1}`}
+                        className="w-full h-full object-contain"
+                        fallbackTitle={rec.title}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {rec.attachmentUrls && rec.attachmentUrls.length > 0 && (
+                <div className="pt-1 flex flex-wrap gap-2">
+                  {rec.attachmentUrls.map((url, idx) => (
+                    <a
+                      key={`${rec.id}_att_${idx}`}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#A77B38] bg-[#FBF8F0] hover:bg-[#F5EBD6] text-xs font-medium text-[#493326]"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-[#7D1F25]" />
+                      <span>Tài liệu đính kèm {idx + 1}</span>
+                    </a>
                   ))}
                 </div>
               )}

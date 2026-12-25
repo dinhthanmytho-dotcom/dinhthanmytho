@@ -57,7 +57,7 @@ export function SiteHeader({
           <img
             src={settings.logoUrl || AUTHENTIC_TEMPLE_IMAGES.emblem}
             alt={settings.siteName}
-            className="w-9 h-9 rounded-full object-cover border border-[#A77B38]/60 shrink-0"
+            className="w-9 h-9 rounded-full object-contain bg-[#FBF8F0] border border-[#A77B38]/60 shrink-0"
           />
           <span className="font-serif-heritage text-lg sm:text-xl font-bold tracking-tight text-[#7D1F25] whitespace-nowrap shrink-0">
             {settings.siteName}

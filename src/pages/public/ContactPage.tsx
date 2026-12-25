@@ -109,7 +109,9 @@ export function ContactPage({
     }
   };
 
-  const mapsQuery = encodeURIComponent('Đình Thần Mỹ Thọ, Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp');
+  const mapsQuery = encodeURIComponent(
+    `Đình Thần Mỹ Thọ, ${settings.address || 'Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp'}`,
+  );
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-12">
@@ -169,6 +171,16 @@ export function ContactPage({
               <p className="text-xs text-[#493326]/90 leading-relaxed">
                 Đình tọa lạc ngay tuyến Quốc lộ 30, thuộc địa bàn Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp. Quý khách đi theo Quốc lộ 30 hướng về trung tâm xã Mỹ Thọ sẽ thấy Cổng Tam Quan Đình Thần Mỹ Thọ.
               </p>
+              <div className="rounded-md overflow-hidden border border-[#D7B875]/70 bg-[#F5EBD6]/40">
+                <iframe
+                  title={`Bản đồ vị trí ${settings.siteName}`}
+                  src={`https://maps.google.com/maps?q=${mapsQuery}&t=&z=16&ie=UTF8&iwloc=&output=embed`}
+                  className="w-full h-[280px] sm:h-[320px] border-0"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                />
+              </div>
               <a
                 href={`https://www.google.com/maps/search/?api=1&query=${mapsQuery}`}
                 target="_blank"
@@ -203,7 +215,7 @@ export function ContactPage({
                         src={m.avatarUrl}
                         alt={m.fullName}
                         referrerPolicy="no-referrer"
-                        className="w-11 h-12 rounded-md object-cover border border-[#D7B875]/70 shrink-0"
+                        className="w-11 h-12 rounded-md object-contain bg-[#FBF8F0] border border-[#D7B875]/70 shrink-0"
                       />
                     ) : (
                       <div className="w-11 h-12 rounded-md bg-[#F5EBD6] border border-[#D7B875]/70 flex items-center justify-center text-[#7D1F25]/70 shrink-0">
@@ -439,7 +451,7 @@ export function ContactPage({
               <div className="space-y-1">
                 <div className="flex justify-between text-xs text-[#493326]">
                   <span>Đang tải tệp lên khu vực chờ duyệt...</span>
-                  <span className="font-mono-code tabular-nums">{uploadProgress}%</span>
+                  <span className="tabular-nums font-medium">{uploadProgress}%</span>
                 </div>
                 <div className="w-full h-2 bg-[#F5EBD6] rounded-full overflow-hidden">
                   <div

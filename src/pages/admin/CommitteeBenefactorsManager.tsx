@@ -9,6 +9,7 @@ import {
   Plus,
   Save,
   Search,
+  ShieldAlert,
   Trash2,
   Upload,
   User,
@@ -22,10 +23,13 @@ import type {
 } from '../../types.ts';
 import { BENEFACTOR_TYPE_LABELS } from '../../types.ts';
 import {
+  deleteCommitteePrivateContact,
   deleteDocumentById,
   fetchAllStaffCollection,
+  fetchCommitteePrivateContacts,
   generateDocId,
   logActivitySafe,
+  saveCommitteePrivateContact,
   saveDocumentWithId,
 } from '../../lib/db.ts';
 import { toVietnameseError } from '../../lib/errorMessages.ts';
@@ -45,7 +49,9 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
   const [search, setSearch] = useState('');
   const [termFilter, setTermFilter] = useState('all');
   const [editItem, setEditItem] = useState<Partial<CommitteeMember> | null>(null);
+  const [privateContacts, setPrivateContacts] = useState<Record<string, string>>({});
   const [confirmTarget, setConfirmTarget] = useState<{ id: string; title: string } | null>(null);
+  const [confirmMigrate, setConfirmMigrate] = useState(false);
 
   const canPublish = currentUser.role === 'super_admin' || currentUser.role === 'management_board';
   const canDelete = canPublish;
@@ -54,7 +60,10 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
     setLoading(true);
     setErrorMsg('');
     try {
-      const list = await fetchAllStaffCollection<CommitteeMember>('committee_members', 150);
+      const [list, privMap] = await Promise.all([
+        fetchAllStaffCollection<CommitteeMember>('committee_members', 150),
+        canPublish ? fetchCommitteePrivateContacts() : Promise.resolve({} as Record<string, string>),
+      ]);
       list.sort(
         (a, b) =>
           Number(b.isCurrentTerm) - Number(a.isCurrentTerm) ||
@@ -63,6 +72,7 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
           a.fullName.localeCompare(b.fullName, 'vi'),
       );
       setItems(list);
+      setPrivateContacts(privMap);
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể tải danh sách Ban Tế tự.'));
     } finally {
@@ -82,6 +92,14 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
     return Array.from(unique);
   }, [items]);
 
+  const legacyPublicMembers = useMemo(
+    () => items.filter((m) => Boolean(m.id && (m.contactInfo || '').trim())),
+    [items],
+  );
+
+  const getEffectiveContact = (m: CommitteeMember): string =>
+    (m.id && privateContacts[m.id]) || (m.contactInfo || '').trim();
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((m) => {
@@ -91,10 +109,10 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
         m.fullName.toLowerCase().includes(q) ||
         m.position.toLowerCase().includes(q) ||
         m.termLabel.toLowerCase().includes(q) ||
-        (m.contactInfo || '').toLowerCase().includes(q)
+        getEffectiveContact(m).toLowerCase().includes(q)
       );
     });
-  }, [items, search, termFilter]);
+  }, [items, search, termFilter, privateContacts]);
 
   const handleUploadAvatar = async (file: File) => {
     setUploading(true);
@@ -139,16 +157,27 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
         termLabel: termLabel.slice(0, 100),
         termStartYear,
         isCurrentTerm: Boolean(editItem.isCurrentTerm),
-        contactInfo: contactInfo.slice(0, 160),
         avatarUrl: avatarUrl.slice(0, 600),
         bioNote: bioNote.slice(0, 1000),
         sortOrder,
       };
+      if (canPublish || isNew) {
+        // Persist private contact BEFORE clearing public contactInfo so zero data can be lost.
+        payload.contactInfo = '';
+      }
       if (isNew) {
         payload.createdByUid = currentUser.uid;
         payload.isPublished = canPublish ? Boolean(editItem.isPublished) : false;
       } else if (canPublish) {
         payload.isPublished = Boolean(editItem.isPublished);
+      }
+
+      if (canPublish) {
+        if (contactInfo) {
+          await saveCommitteePrivateContact(docId, contactInfo, currentUser.uid);
+        } else if (!isNew && privateContacts[docId]) {
+          await deleteCommitteePrivateContact(docId);
+        }
       }
 
       await saveDocumentWithId('committee_members', docId, payload, isNew);
@@ -163,10 +192,44 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
         summary: `${isNew ? 'Thêm' : 'Cập nhật'} thành viên "${fullName}" (${position} - ${termLabel}).`,
       });
       setEditItem(null);
-      setStatusMsg('Đã lưu thông tin thành viên Ban Tế tự.');
+      setStatusMsg('Đã lưu thông tin thành viên Ban Tế tự (liên hệ được tách lưu nội bộ an toàn).');
       await loadData();
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể lưu thông tin thành viên Ban Tế tự.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMigratePrivateContacts = async () => {
+    if (!canPublish || legacyPublicMembers.length === 0) return;
+    setSaving(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    let migratedCount = 0;
+    try {
+      for (const m of legacyPublicMembers) {
+        if (!m.id) continue;
+        const legacyValue = (m.contactInfo || '').trim();
+        if (!legacyValue) continue;
+        // Write to private collection first, then clear public field.
+        await saveCommitteePrivateContact(m.id, legacyValue, currentUser.uid);
+        await saveDocumentWithId('committee_members', m.id, { contactInfo: '' }, false);
+        migratedCount += 1;
+      }
+      await logActivitySafe({
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        action: 'Chuyển liên hệ Ban Tế tự sang kho nội bộ',
+        entityType: 'committee_private_contacts',
+        result: 'success',
+        summary: `Đã chuyển ${migratedCount} thông tin liên hệ sang kho nội bộ và xóa khỏi bản công khai committee_members.`,
+      });
+      setStatusMsg(`Đã chuyển an toàn ${migratedCount} thông tin liên hệ sang kho nội bộ.`);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(toVietnameseError(err, 'Không thể hoàn tất chuyển đổi thông tin liên hệ nội bộ.'));
     } finally {
       setSaving(false);
     }
@@ -200,6 +263,9 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
 
   const handleDelete = async (id: string, title: string) => {
     try {
+      if (canPublish && privateContacts[id]) {
+        await deleteCommitteePrivateContact(id);
+      }
       await deleteDocumentById('committee_members', id);
       await logActivitySafe({
         actorUid: currentUser.uid,
@@ -339,20 +405,19 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-[#493326] mb-1">
-                Thông tin liên hệ (SĐT / Email / Địa chỉ công khai)
+                Thông tin liên hệ nội bộ (chỉ Ban Quản lý &amp; Quản trị viên cao nhất)
               </label>
               <input
                 type="text"
                 maxLength={160}
+                disabled={!canPublish}
                 value={editItem.contactInfo || ''}
                 onChange={(e) => setEditItem({ ...editItem, contactInfo: e.target.value })}
-                placeholder="Số điện thoại hoặc địa chỉ liên hệ..."
-                className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+                placeholder={canPublish ? 'Số điện thoại / email nội bộ...' : 'Chỉ Ban Quản lý được chỉnh sửa liên hệ nội bộ'}
+                className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm disabled:opacity-60"
               />
               <p className="text-[11px] text-[#493326]/75 mt-1">
-                {editItem.contactInfo?.trim()
-                  ? `Hiển thị công khai trên website: ${maskPersonalContact(editItem.contactInfo)}`
-                  : 'SĐT và địa chỉ cá nhân sẽ tự động ẩn phần đầu (dạng ****097) trên trang công khai.'}
+                Dữ liệu được lưu riêng tại <code>committee_private_contacts</code> và <strong>không</strong> xuất hiện trong bản công khai <code>committee_members</code>.
               </p>
             </div>
 
@@ -363,7 +428,7 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
                   <img
                     src={editItem.avatarUrl}
                     alt="Ảnh đại diện xem trước"
-                    className="w-10 h-10 rounded object-cover border border-[#D7B875] shrink-0"
+                    className="w-10 h-10 rounded object-contain bg-[#FBF8F0] border border-[#D7B875] shrink-0"
                   />
                 ) : (
                   <div className="w-10 h-10 rounded bg-[#F5EBD6] border border-[#D7B875] flex items-center justify-center text-[#7D1F25]/70 shrink-0">
@@ -452,6 +517,30 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
         </form>
       ) : (
         <>
+          {canPublish && legacyPublicMembers.length > 0 && (
+            <div className="p-4 rounded-lg bg-[#F5EBD6] border border-[#7D1F25]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-[#332A23]">
+                <ShieldAlert className="w-4 h-4 text-[#7D1F25] shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-bold text-[#7D1F25]">
+                    Phát hiện {legacyPublicMembers.length} hồ sơ vẫn còn số liên hệ trên bản công khai
+                  </p>
+                  <p className="text-[#493326]">
+                    Nên chuyển sang kho nội bộ <code>committee_private_contacts</code> và xóa khỏi <code>committee_members</code> để ngăn lộ số điện thoại qua API công khai.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setConfirmMigrate(true)}
+                className="px-3.5 py-2 rounded-md bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold shrink-0 disabled:opacity-60"
+              >
+                Chuyển sang kho nội bộ
+              </button>
+            </div>
+          )}
+
           <div className="bg-[#FFFFFF] border border-[#D7B875]/55 rounded-lg p-4 flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#493326]/60 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -494,7 +583,7 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
                           src={m.avatarUrl}
                           alt={m.fullName}
                           referrerPolicy="no-referrer"
-                          className="w-12 h-14 rounded-md object-cover border border-[#D7B875]/70 shrink-0"
+                          className="w-12 h-14 rounded-md object-contain bg-[#FBF8F0] border border-[#D7B875]/70 shrink-0"
                         />
                       ) : (
                         <div className="w-12 h-14 rounded-md bg-[#F5EBD6] border border-[#D7B875]/70 flex items-center justify-center text-[#7D1F25]/70 shrink-0">
@@ -524,10 +613,13 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
                         <h4 className="font-serif-heritage text-lg font-semibold text-[#332A23]">
                           {m.fullName}
                         </h4>
-                        {m.contactInfo && (
+                        {getEffectiveContact(m) && (
                           <p className="text-xs text-[#493326]/85 flex items-center gap-1">
                             <Phone className="w-3 h-3 text-[#A77B38]" />
-                            <span>{m.contactInfo}</span>
+                            <span>
+                              {getEffectiveContact(m)}
+                              {(m.contactInfo || '').trim() ? ' (đang ở bản công khai cũ)' : ' (nội bộ)'}
+                            </span>
                           </p>
                         )}
                       </div>
@@ -547,7 +639,7 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
                       )}
                       <button
                         type="button"
-                        onClick={() => setEditItem(m)}
+                        onClick={() => setEditItem({ ...m, contactInfo: getEffectiveContact(m) })}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-[#D7B875] text-xs font-medium"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -582,6 +674,19 @@ export function CommitteeManager({ currentUser }: { currentUser: StaffAccount })
           const t = confirmTarget;
           setConfirmTarget(null);
           if (t) await handleDelete(t.id, t.title);
+        }}
+      />
+
+      <ConfirmModal
+        open={confirmMigrate}
+        title="Chuyển thông tin liên hệ sang kho nội bộ"
+        message={`Sẽ sao chép ${legacyPublicMembers.length} thông tin liên hệ sang collection riêng committee_private_contacts (chỉ Ban Quản lý & Quản trị viên cao nhất được xem) rồi xóa khỏi document công khai committee_members. Tiếp tục?`}
+        confirmLabel="Chuyển an toàn"
+        danger={false}
+        onCancel={() => setConfirmMigrate(false)}
+        onConfirm={async () => {
+          setConfirmMigrate(false);
+          await handleMigratePrivateContacts();
         }}
       />
     </div>
@@ -910,7 +1015,7 @@ export function BenefactorsManager({ currentUser }: { currentUser: StaffAccount 
                   <img
                     src={editItem.avatarOrLogoUrl}
                     alt="Xem trước"
-                    className="w-10 h-10 rounded object-cover border border-[#D7B875] shrink-0"
+                    className="w-10 h-10 rounded object-contain bg-[#FBF8F0] border border-[#D7B875] shrink-0"
                   />
                 ) : (
                   <div className="w-10 h-10 rounded bg-[#F5EBD6] border border-[#D7B875] flex items-center justify-center text-[#7D1F25]/70 shrink-0">
@@ -1035,7 +1140,7 @@ export function BenefactorsManager({ currentUser }: { currentUser: StaffAccount 
                             src={item.avatarOrLogoUrl}
                             alt={item.name}
                             referrerPolicy="no-referrer"
-                            className="w-12 h-12 rounded-md object-cover border border-[#D7B875]/70 shrink-0"
+                            className="w-12 h-12 rounded-md object-contain bg-[#FBF8F0] border border-[#D7B875]/70 shrink-0"
                           />
                         ) : (
                           <div className="w-12 h-12 rounded-md bg-[#F5EBD6] border border-[#D7B875]/70 flex items-center justify-center text-[#7D1F25]/70 shrink-0">

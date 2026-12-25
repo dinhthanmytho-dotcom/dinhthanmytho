@@ -54,7 +54,7 @@ function PortraitImage({
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`${className} rounded-md object-cover border border-[#D7B875]/70 bg-[#FBF8F0] shrink-0`}
+      className={`${className} rounded-md object-contain border border-[#D7B875]/70 bg-[#FBF8F0] shrink-0`}
     />
   );
 }
@@ -150,11 +150,13 @@ export function AboutPage({
 
         <div className="lg:col-span-5 space-y-5">
           <figure className="bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg overflow-hidden">
-            <img
-              src={AUTHENTIC_TEMPLE_IMAGES.mainHall}
-              alt="Không gian Chánh điện Đình Thần Mỹ Thọ"
-              className="w-full h-60 object-cover"
-            />
+            <div className="bg-[#F5EBD6]/50 p-2 flex items-center justify-center">
+              <img
+                src={AUTHENTIC_TEMPLE_IMAGES.mainHall}
+                alt="Không gian Chánh điện Đình Thần Mỹ Thọ"
+                className="w-full h-auto max-h-[380px] object-contain rounded"
+              />
+            </div>
             <figcaption className="p-3.5 text-xs text-[#493326] italic">
               Chánh điện Đình Thần Mỹ Thọ – Ảnh tư liệu gốc do Ban Quản lý cung cấp.
             </figcaption>

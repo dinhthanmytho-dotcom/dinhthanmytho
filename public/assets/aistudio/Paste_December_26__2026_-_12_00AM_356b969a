@@ -1,0 +1,847 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Startup Connectivity Check Document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 3. Global Primitive Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isReqStr(data, key, minLen, maxLen) {
+      return key in data && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function isRootAdmin() {
+      return isEmailVerified() && request.auth.token.email == 'dinhthanmytho@gmail.com';
+    }
+
+    function staffPath(uid) {
+      return /databases/$(database)/documents/staff_accounts/$(uid);
+    }
+
+    function hasStaffDoc() {
+      return isEmailVerified() && exists(staffPath(request.auth.uid));
+    }
+
+    function staffData() {
+      return get(staffPath(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isRootAdmin() || (hasStaffDoc() && staffData().status == 'active');
+    }
+
+    function staffRole() {
+      return isRootAdmin() ? 'super_admin' : (hasStaffDoc() ? staffData().role : 'none');
+    }
+
+    function isSuperAdmin() {
+      return isRootAdmin() || (isActiveStaff() && staffRole() == 'super_admin');
+    }
+
+    function isManagementOrAdmin() {
+      return isActiveStaff() && staffRole() in ['super_admin', 'management_board'];
+    }
+
+    function canManageArticles() {
+      return isActiveStaff() && staffRole() in ['super_admin', 'management_board', 'editor'];
+    }
+
+    function canManageMedia() {
+      return isActiveStaff() && staffRole() in ['super_admin', 'management_board', 'archivist', 'editor'];
+    }
+
+    function canManageHeritage() {
+      return isActiveStaff() && staffRole() in ['super_admin', 'management_board', 'archivist', 'editor'];
+    }
+
+    function canReviewSubmissions() {
+      return isActiveStaff() && staffRole() in ['super_admin', 'management_board', 'archivist'];
+    }
+
+    function isValidRoleName(role) {
+      return role in ['super_admin', 'management_board', 'editor', 'archivist', 'contributor'];
+    }
+
+    // 4. Entity Validation Blueprints
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['siteName', 'slogan', 'address', 'updatedAt', 'updatedByUid']) &&
+        data.keys().hasOnly([
+          'siteName', 'slogan', 'address', 'contactPhone', 'contactEmail',
+          'logoUrl', 'heroImageUrl', 'socialFacebook', 'socialYoutube',
+          'footerNotice', 'copyrightText', 'seoTitle', 'seoDescription',
+          'seoKeywords', 'systemNotice', 'showCommunityForm', 'updatedAt', 'updatedByUid'
+        ]) &&
+        isReqStr(data, 'siteName', 2, 150) &&
+        isReqStr(data, 'slogan', 2, 250) &&
+        isReqStr(data, 'address', 2, 300) &&
+        isOptStr(data, 'contactPhone', 50) &&
+        isOptStr(data, 'contactEmail', 120) &&
+        isOptStr(data, 'logoUrl', 500) &&
+        isOptStr(data, 'heroImageUrl', 500) &&
+        isOptStr(data, 'socialFacebook', 300) &&
+        isOptStr(data, 'socialYoutube', 300) &&
+        isOptStr(data, 'footerNotice', 500) &&
+        isOptStr(data, 'copyrightText', 200) &&
+        isOptStr(data, 'seoTitle', 160) &&
+        isOptStr(data, 'seoDescription', 320) &&
+        isOptStr(data, 'seoKeywords', 300) &&
+        isOptStr(data, 'systemNotice', 500) &&
+        (!('showCommunityForm' in data) || data.showCommunityForm is bool) &&
+        data.updatedAt is timestamp &&
+        data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidStaffAccount(data, targetUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'departmentNote', 'createdAt', 'updatedAt', 'lastLoginAt']) &&
+        data.uid == targetUid &&
+        isReqStr(data, 'email', 3, 160) &&
+        isReqStr(data, 'displayName', 1, 120) &&
+        isValidRoleName(data.role) &&
+        data.status in ['active', 'locked'] &&
+        isOptStr(data, 'departmentNote', 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('lastLoginAt' in data) || data.lastLoginAt is timestamp);
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'role', 'status', 'departmentNote', 'invitedByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'email', 3, 160) &&
+        isReqStr(data, 'displayName', 1, 120) &&
+        isValidRoleName(data.role) &&
+        data.status in ['active', 'locked'] &&
+        isOptStr(data, 'departmentNote', 200) &&
+        isReqStr(data, 'invitedByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoleDefinition(data, roleId) {
+      return data.keys().hasAll(['roleKey', 'label', 'canPublish', 'canApprove', 'canManageMedia', 'canManageHeritage', 'canManageUsers', 'canBackup', 'updatedAt']) &&
+        data.keys().hasOnly(['roleKey', 'label', 'description', 'canPublish', 'canApprove', 'canManageMedia', 'canManageHeritage', 'canManageUsers', 'canBackup', 'updatedAt']) &&
+        data.roleKey == roleId &&
+        isValidRoleName(data.roleKey) &&
+        isReqStr(data, 'label', 2, 100) &&
+        isOptStr(data, 'description', 400) &&
+        data.canPublish is bool &&
+        data.canApprove is bool &&
+        data.canManageMedia is bool &&
+        data.canManageHeritage is bool &&
+        data.canManageUsers is bool &&
+        data.canBackup is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'slug', 'group', 'sortOrder', 'isHidden', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'slug', 'group', 'description', 'sortOrder', 'isHidden', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'name', 2, 120) &&
+        isReqStr(data, 'slug', 2, 120) &&
+        data.group in ['article', 'media', 'image', 'video', 'event', 'history'] &&
+        isOptStr(data, 'description', 300) &&
+        data.sortOrder is int &&
+        data.isHidden is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidArticle(data) {
+      return data.keys().hasAll(['title', 'slug', 'content', 'articleType', 'authorUid', 'authorName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'title', 'slug', 'summary', 'content', 'coverImageUrl',
+          'categoryId', 'categoryName', 'articleType', 'authorUid', 'authorName',
+          'source', 'publishedDate', 'status', 'keywords', 'seoDescription',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'title', 2, 220) &&
+        isReqStr(data, 'slug', 2, 220) &&
+        isOptStr(data, 'summary', 600) &&
+        isReqStr(data, 'content', 2, 50000) &&
+        isOptStr(data, 'coverImageUrl', 600) &&
+        isOptStr(data, 'categoryId', 128) &&
+        isOptStr(data, 'categoryName', 120) &&
+        data.articleType in ['tin_tuc', 'hoat_dong_bql', 'hoat_dong_cong_dong', 'tu_bo', 'le_hoi', 'thong_bao', 'van_hoa'] &&
+        isReqStr(data, 'authorUid', 1, 128) &&
+        isReqStr(data, 'authorName', 1, 120) &&
+        isOptStr(data, 'source', 250) &&
+        isOptStr(data, 'publishedDate', 30) &&
+        data.status in ['draft', 'pending_review', 'approved', 'published', 'hidden', 'archived'] &&
+        isOptStr(data, 'keywords', 300) &&
+        isOptStr(data, 'seoDescription', 320) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryMilestone(data) {
+      return data.keys().hasAll(['title', 'periodLabel', 'yearSort', 'content', 'verificationStatus', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'periodLabel', 'yearSort', 'content', 'imageUrl', 'referenceDocUrl', 'source', 'verificationStatus', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'title', 2, 200) &&
+        isReqStr(data, 'periodLabel', 1, 100) &&
+        data.yearSort is int &&
+        isReqStr(data, 'content', 2, 15000) &&
+        isOptStr(data, 'imageUrl', 600) &&
+        isOptStr(data, 'referenceDocUrl', 600) &&
+        isOptStr(data, 'source', 300) &&
+        data.verificationStatus in ['verified', 'needs_verification', 'supplementing'] &&
+        data.sortOrder is int &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDeityRecord(data) {
+      return data.keys().hasAll(['title', 'recordType', 'sourceClassification', 'content', 'verificationStatus', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'deityName', 'recordType', 'sourceClassification', 'content', 'ritualNotes', 'imageUrls', 'attachmentUrls', 'source', 'verificationStatus', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'title', 2, 200) &&
+        isOptStr(data, 'deityName', 160) &&
+        data.recordType in ['doi_tuong_tho', 'than_tich', 'truyen_thuyet', 'nghi_thuc', 'khong_gian_tho'] &&
+        data.sourceClassification in ['tai_lieu_xac_minh', 'truyen_khau', 'dang_nghien_cuu'] &&
+        isReqStr(data, 'content', 2, 20000) &&
+        isOptStr(data, 'ritualNotes', 5000) &&
+        (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 10 && (data.imageUrls.size() == 0 || data.imageUrls[0] is string))) &&
+        (!('attachmentUrls' in data) || (data.attachmentUrls is list && data.attachmentUrls.size() <= 5 && (data.attachmentUrls.size() == 0 || data.attachmentUrls[0] is string))) &&
+        isOptStr(data, 'source', 300) &&
+        data.verificationStatus in ['verified', 'needs_verification', 'supplementing'] &&
+        data.sortOrder is int &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSacPhongRecord(data) {
+      return data.keys().hasAll(['docCode', 'title', 'docType', 'verificationStatus', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'docCode', 'title', 'docType', 'era', 'dynasty', 'description', 'origin',
+          'providerName', 'verifierName', 'preservationState', 'originalImageUrl',
+          'hanNomText', 'transliteration', 'vietnameseTranslation', 'relatedFileUrls',
+          'verificationStatus', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'docCode', 2, 60) &&
+        isReqStr(data, 'title', 2, 220) &&
+        data.docType in ['sac_phong', 'han_nom', 'bia_ky', 'ho_so_co'] &&
+        isOptStr(data, 'era', 100) &&
+        isOptStr(data, 'dynasty', 100) &&
+        isOptStr(data, 'description', 5000) &&
+        isOptStr(data, 'origin', 300) &&
+        isOptStr(data, 'providerName', 150) &&
+        isOptStr(data, 'verifierName', 150) &&
+        isOptStr(data, 'preservationState', 250) &&
+        isOptStr(data, 'originalImageUrl', 600) &&
+        isOptStr(data, 'hanNomText', 10000) &&
+        isOptStr(data, 'transliteration', 10000) &&
+        isOptStr(data, 'vietnameseTranslation', 15000) &&
+        (!('relatedFileUrls' in data) || (data.relatedFileUrls is list && data.relatedFileUrls.size() <= 5 && (data.relatedFileUrls.size() == 0 || data.relatedFileUrls[0] is string))) &&
+        data.verificationStatus in ['verified', 'needs_verification', 'supplementing'] &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFestivalEvent(data) {
+      return data.keys().hasAll(['title', 'year', 'eventDate', 'location', 'status', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'year', 'eventDate', 'lunarDate', 'timeRange', 'location', 'program', 'content', 'coverImageUrl', 'status', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'title', 2, 200) &&
+        data.year is int &&
+        isReqStr(data, 'eventDate', 2, 40) &&
+        isOptStr(data, 'lunarDate', 80) &&
+        isOptStr(data, 'timeRange', 80) &&
+        isReqStr(data, 'location', 2, 200) &&
+        isOptStr(data, 'program', 10000) &&
+        isOptStr(data, 'content', 15000) &&
+        isOptStr(data, 'coverImageUrl', 600) &&
+        data.status in ['upcoming', 'ongoing', 'past', 'hidden', 'archived'] &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaItem(data) {
+      return data.keys().hasAll(['mediaCode', 'title', 'mediaKind', 'category', 'storageSource', 'storageZone', 'fileUrl', 'isFeatured', 'allowDownload', 'status', 'managerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'mediaCode', 'title', 'mediaKind', 'category', 'description',
+          'capturedDate', 'capturedYear', 'location', 'providerName', 'origin',
+          'eventId', 'eventName', 'collectionId', 'managerUid', 'managerName',
+          'storageSource', 'storageZone', 'fileUrl', 'thumbnailUrl', 'mimeType',
+          'fileSizeBytes', 'durationSeconds', 'isFeatured', 'allowDownload',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'mediaCode', 2, 60) &&
+        isReqStr(data, 'title', 2, 220) &&
+        data.mediaKind in ['image', 'video', 'document'] &&
+        data.category in ['kien_truc_dinh', 'lich_su', 'le_hoi', 'hoat_dong_cong_dong', 'sac_phong', 'han_nom', 'than_tich', 'nghien_cuu', 'trung_tu', 'video', 'tai_lieu_khac'] &&
+        isOptStr(data, 'description', 2000) &&
+        isOptStr(data, 'capturedDate', 40) &&
+        (!('capturedYear' in data) || data.capturedYear is int) &&
+        isOptStr(data, 'location', 200) &&
+        isOptStr(data, 'providerName', 150) &&
+        isOptStr(data, 'origin', 250) &&
+        isOptStr(data, 'eventId', 128) &&
+        isOptStr(data, 'eventName', 200) &&
+        isOptStr(data, 'collectionId', 128) &&
+        isReqStr(data, 'managerUid', 1, 128) &&
+        isOptStr(data, 'managerName', 150) &&
+        data.storageSource in ['system_upload', 'camera_capture', 'external_url', 'youtube_embed'] &&
+        data.storageZone in ['public', 'internal', 'archive'] &&
+        isReqStr(data, 'fileUrl', 1, 800) &&
+        isOptStr(data, 'thumbnailUrl', 800) &&
+        isOptStr(data, 'mimeType', 120) &&
+        (!('fileSizeBytes' in data) || data.fileSizeBytes is int) &&
+        (!('durationSeconds' in data) || data.durationSeconds is int) &&
+        data.isFeatured is bool &&
+        data.allowDownload is bool &&
+        data.status in ['draft', 'pending_review', 'published', 'hidden', 'archived'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaCollection(data) {
+      return data.keys().hasAll(['title', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'coverImageUrl', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'title', 2, 160) &&
+        isOptStr(data, 'description', 600) &&
+        isOptStr(data, 'coverImageUrl', 600) &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommunitySubmission(data) {
+      return data.keys().hasAll(['submitterName', 'submitterContact', 'title', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'submitterName', 'submitterContact', 'submitterUid', 'title', 'description',
+          'origin', 'periodInfo', 'mediaFileUrl', 'mediaFileName', 'mediaMimeType',
+          'docFileUrl', 'docFileName', 'notes', 'status', 'reviewNote',
+          'reviewedByUid', 'reviewedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'submitterName', 2, 120) &&
+        isReqStr(data, 'submitterContact', 3, 160) &&
+        isOptStr(data, 'submitterUid', 128) &&
+        isReqStr(data, 'title', 2, 220) &&
+        isReqStr(data, 'description', 5, 5000) &&
+        isOptStr(data, 'origin', 300) &&
+        isOptStr(data, 'periodInfo', 120) &&
+        isOptStr(data, 'mediaFileUrl', 800) &&
+        isOptStr(data, 'mediaFileName', 250) &&
+        isOptStr(data, 'mediaMimeType', 120) &&
+        isOptStr(data, 'docFileUrl', 800) &&
+        isOptStr(data, 'docFileName', 250) &&
+        isOptStr(data, 'notes', 2000) &&
+        data.status in ['pending_review', 'needs_more_info', 'approved', 'rejected'] &&
+        isOptStr(data, 'reviewNote', 1000) &&
+        isOptStr(data, 'reviewedByUid', 128) &&
+        isOptStr(data, 'reviewedByName', 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'message', 'notifType', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'message', 'notifType', 'targetTab', 'createdByUid', 'createdAt']) &&
+        isReqStr(data, 'title', 2, 200) &&
+        isReqStr(data, 'message', 2, 600) &&
+        data.notifType in ['submission', 'pending_article', 'pending_media', 'approved', 'rejected', 'account', 'system'] &&
+        isOptStr(data, 'targetTab', 60) &&
+        isOptStr(data, 'createdByUid', 128) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotificationRead(data) {
+      return data.keys().hasAll(['uid', 'notificationId', 'readAt']) &&
+        data.keys().hasOnly(['uid', 'notificationId', 'readAt']) &&
+        data.uid == request.auth.uid &&
+        isReqStr(data, 'notificationId', 1, 128) &&
+        data.readAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'result', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityId', 'result', 'summary', 'createdAt']) &&
+        data.actorUid == request.auth.uid &&
+        isReqStr(data, 'actorName', 1, 120) &&
+        isReqStr(data, 'actorRole', 1, 60) &&
+        isReqStr(data, 'action', 2, 120) &&
+        isReqStr(data, 'entityType', 2, 60) &&
+        isOptStr(data, 'entityId', 128) &&
+        data.result in ['success', 'failure'] &&
+        isReqStr(data, 'summary', 2, 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBackupLog(data) {
+      return data.keys().hasAll(['backupScope', 'format', 'recordCount', 'fileCount', 'status', 'performedByUid', 'performedByName', 'createdAt']) &&
+        data.keys().hasOnly(['backupScope', 'format', 'recordCount', 'fileCount', 'status', 'notes', 'performedByUid', 'performedByName', 'createdAt']) &&
+        data.backupScope in ['database', 'storage', 'full'] &&
+        isReqStr(data, 'format', 2, 40) &&
+        data.recordCount is int &&
+        data.fileCount is int &&
+        data.status in ['success', 'partial', 'failed'] &&
+        isOptStr(data, 'notes', 500) &&
+        data.performedByUid == request.auth.uid &&
+        isReqStr(data, 'performedByName', 1, 120) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCommitteeMember(data) {
+      return data.keys().hasAll(['fullName', 'position', 'termLabel', 'termStartYear', 'isCurrentTerm', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'fullName', 'position', 'termLabel', 'termStartYear', 'isCurrentTerm',
+          'contactInfo', 'avatarUrl', 'bioNote', 'sortOrder', 'isPublished',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'fullName', 2, 140) &&
+        isReqStr(data, 'position', 2, 120) &&
+        isReqStr(data, 'termLabel', 2, 100) &&
+        data.termStartYear is int &&
+        data.isCurrentTerm is bool &&
+        isOptStr(data, 'contactInfo', 160) &&
+        isOptStr(data, 'avatarUrl', 600) &&
+        isOptStr(data, 'bioNote', 1000) &&
+        data.sortOrder is int &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommitteePrivateContact(data) {
+      return data.keys().hasAll(['contactInfo', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['contactInfo', 'updatedByUid', 'updatedAt']) &&
+        data.contactInfo is string &&
+        data.contactInfo.size() <= 160 &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBenefactorPartner(data) {
+      return data.keys().hasAll(['name', 'entityType', 'roleOrContribution', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name', 'entityType', 'roleOrContribution', 'periodOrYear',
+          'contactOrAddress', 'avatarOrLogoUrl', 'notes', 'sortOrder',
+          'isPublished', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isReqStr(data, 'name', 2, 180) &&
+        data.entityType in ['manh_thuong_quan', 'co_quan', 'ca_nhan_lien_quan'] &&
+        isReqStr(data, 'roleOrContribution', 2, 1000) &&
+        isOptStr(data, 'periodOrYear', 100) &&
+        isOptStr(data, 'contactOrAddress', 240) &&
+        isOptStr(data, 'avatarOrLogoUrl', 600) &&
+        isOptStr(data, 'notes', 1000) &&
+        data.sortOrder is int &&
+        data.isPublished is bool &&
+        isReqStr(data, 'createdByUid', 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 5. Collection Security Rules
+
+    match /site_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isActiveStaff();
+      allow create: if isValidId(settingId) && isManagementOrAdmin() && isValidSiteSettings(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(settingId) && isManagementOrAdmin() && isValidSiteSettings(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isSuperAdmin();
+    }
+
+    match /staff_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isSuperAdmin() ||
+        (isEmailVerified() && existing().email == request.auth.token.email)
+      );
+      allow list: if isSuperAdmin() || (isEmailVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isValidId(inviteId) && isSuperAdmin() && isValidStaffInvite(incoming()) &&
+        incoming().invitedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) && isSuperAdmin() && isValidStaffInvite(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'departmentNote', 'updatedAt']);
+      allow delete: if isValidId(inviteId) && isSuperAdmin();
+    }
+
+    match /staff_accounts/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdmin() || (isEmailVerified() && request.auth.uid == uid));
+      allow list: if isSuperAdmin() || isManagementOrAdmin() || (isEmailVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(uid) && isEmailVerified() && isValidStaffAccount(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (request.auth.uid == uid && isRootAdmin() && incoming().role == 'super_admin' && incoming().status == 'active') ||
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().email == request.auth.token.email &&
+            incoming().status == 'active' &&
+            exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))) &&
+            get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data.email == request.auth.token.email &&
+            get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data.status == 'active' &&
+            incoming().role == get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower().replace('[^a-z0-9]', '_'))).data.role
+          )
+        );
+      allow update: if isValidId(uid) && isEmailVerified() && isValidStaffAccount(incoming(), uid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'departmentNote', 'updatedAt', 'lastLoginAt'])) ||
+          (request.auth.uid == uid && incoming().role == existing().role && incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLoginAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+    }
+
+    match /roles/{roleId} {
+      allow get: if isValidId(roleId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(roleId) && isSuperAdmin() && isValidRoleDefinition(incoming(), roleId) && incoming().updatedAt == request.time;
+      allow update: if isValidId(roleId) && isSuperAdmin() && isValidRoleDefinition(incoming(), roleId) && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'description', 'canPublish', 'canApprove', 'canManageMedia', 'canManageHeritage', 'canManageUsers', 'canBackup', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (!existing().isHidden || isActiveStaff());
+      allow list: if !resource.data.isHidden || isActiveStaff();
+      allow create: if isValidId(categoryId) && isManagementOrAdmin() && isValidCategory(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && isManagementOrAdmin() && isValidCategory(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'group', 'description', 'sortOrder', 'isHidden', 'updatedAt']);
+      allow delete: if isValidId(categoryId) && isSuperAdmin();
+    }
+
+    match /articles/{articleId} {
+      allow get: if isValidId(articleId) && (existing().status == 'published' || isActiveStaff());
+      allow list: if resource.data.status == 'published' || isActiveStaff();
+      allow create: if isValidId(articleId) && isActiveStaff() && isValidArticle(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isManagementOrAdmin() ||
+          (canManageArticles() && incoming().status in ['draft', 'pending_review']) ||
+          (staffRole() == 'contributor' && incoming().status in ['draft', 'pending_review'])
+        );
+      allow update: if isValidId(articleId) && isActiveStaff() && isValidArticle(incoming()) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'slug', 'summary', 'content', 'coverImageUrl', 'categoryId', 'categoryName',
+            'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
+          ])) ||
+          (canManageArticles() && existing().status != 'archived' && incoming().status in ['draft', 'pending_review'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'slug', 'summary', 'content', 'coverImageUrl', 'categoryId', 'categoryName',
+              'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(articleId) && (isSuperAdmin() || (isManagementOrAdmin() && existing().status != 'published'));
+    }
+
+    match /history_milestones/{milestoneId} {
+      allow get: if isValidId(milestoneId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(milestoneId) && canManageHeritage() && isValidHistoryMilestone(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(milestoneId) && canManageHeritage() && isValidHistoryMilestone(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'periodLabel', 'yearSort', 'content', 'imageUrl', 'referenceDocUrl', 'source',
+            'verificationStatus', 'sortOrder', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'periodLabel', 'yearSort', 'content', 'imageUrl', 'referenceDocUrl', 'source',
+            'verificationStatus', 'sortOrder', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(milestoneId) && isManagementOrAdmin();
+    }
+
+    match /deity_records/{recordId} {
+      allow get: if isValidId(recordId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(recordId) && canManageHeritage() && isValidDeityRecord(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(recordId) && canManageHeritage() && isValidDeityRecord(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'deityName', 'recordType', 'sourceClassification', 'content', 'ritualNotes',
+            'imageUrls', 'attachmentUrls', 'source', 'verificationStatus', 'sortOrder', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'deityName', 'recordType', 'sourceClassification', 'content', 'ritualNotes',
+            'imageUrls', 'attachmentUrls', 'source', 'verificationStatus', 'sortOrder', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(recordId) && isManagementOrAdmin();
+    }
+
+    match /sac_phong_records/{recordId} {
+      allow get: if isValidId(recordId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(recordId) && canManageHeritage() && isValidSacPhongRecord(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(recordId) && canManageHeritage() && isValidSacPhongRecord(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'docCode', 'title', 'docType', 'era', 'dynasty', 'description', 'origin',
+            'providerName', 'verifierName', 'preservationState', 'originalImageUrl',
+            'hanNomText', 'transliteration', 'vietnameseTranslation', 'relatedFileUrls',
+            'verificationStatus', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'docCode', 'title', 'docType', 'era', 'dynasty', 'description', 'origin',
+            'providerName', 'verifierName', 'preservationState', 'originalImageUrl',
+            'hanNomText', 'transliteration', 'vietnameseTranslation', 'relatedFileUrls',
+            'verificationStatus', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(recordId) && isSuperAdmin();
+    }
+
+    match /festivals_events/{eventId} {
+      allow get: if isValidId(eventId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(eventId) && canManageArticles() && isValidFestivalEvent(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(eventId) && canManageArticles() && isValidFestivalEvent(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'year', 'eventDate', 'lunarDate', 'timeRange', 'location',
+          'program', 'content', 'coverImageUrl', 'status', 'isPublished', 'updatedAt'
+        ]);
+      allow delete: if isValidId(eventId) && isManagementOrAdmin();
+    }
+
+    match /media_items/{mediaId} {
+      allow get: if isValidId(mediaId) && ((existing().status == 'published' && existing().storageZone == 'public') || isActiveStaff());
+      allow list: if (resource.data.status == 'published' && resource.data.storageZone == 'public') || isActiveStaff();
+      allow create: if isValidId(mediaId) && isActiveStaff() && isValidMediaItem(incoming()) &&
+        incoming().managerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isManagementOrAdmin() ||
+          (canManageMedia() && incoming().status in ['draft', 'pending_review']) ||
+          (staffRole() == 'contributor' && incoming().status == 'pending_review')
+        );
+      allow update: if isValidId(mediaId) && canManageMedia() && isValidMediaItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'mediaCode', 'title', 'mediaKind', 'category', 'description', 'capturedDate',
+            'capturedYear', 'location', 'providerName', 'origin', 'eventId', 'eventName',
+            'collectionId', 'managerUid', 'managerName', 'storageSource', 'storageZone',
+            'fileUrl', 'thumbnailUrl', 'mimeType', 'fileSizeBytes', 'durationSeconds',
+            'isFeatured', 'allowDownload', 'status', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().status in ['draft', 'pending_review'] && incoming().storageZone != 'public' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'mediaCode', 'title', 'mediaKind', 'category', 'description', 'capturedDate',
+              'capturedYear', 'location', 'providerName', 'origin', 'eventId', 'eventName',
+              'collectionId', 'storageSource', 'storageZone', 'fileUrl', 'thumbnailUrl',
+              'mimeType', 'fileSizeBytes', 'durationSeconds', 'allowDownload', 'status', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(mediaId) && isManagementOrAdmin();
+    }
+
+    match /media_collections/{collectionId} {
+      allow get: if isValidId(collectionId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(collectionId) && canManageMedia() && isValidMediaCollection(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(collectionId) && canManageMedia() && isValidMediaCollection(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'coverImageUrl', 'isPublished', 'updatedAt']);
+      allow delete: if isValidId(collectionId) && isManagementOrAdmin();
+    }
+
+    match /community_submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        canReviewSubmissions() ||
+        (isEmailVerified() && 'submitterUid' in existing() && existing().submitterUid == request.auth.uid)
+      );
+      allow list: if canReviewSubmissions() || (isEmailVerified() && 'submitterUid' in resource.data && resource.data.submitterUid == request.auth.uid);
+      allow create: if isValidId(submissionId) && isValidCommunitySubmission(incoming()) &&
+        incoming().status == 'pending_review' &&
+        !('reviewNote' in incoming()) &&
+        !('reviewedByUid' in incoming()) &&
+        !('reviewedByName' in incoming()) &&
+        (!('submitterUid' in incoming()) || (isEmailVerified() && incoming().submitterUid == request.auth.uid)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(submissionId) && canReviewSubmissions() && isValidCommunitySubmission(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().reviewedByUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedByUid', 'reviewedByName', 'updatedAt']);
+      allow delete: if isValidId(submissionId) && isSuperAdmin();
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isValidId(notifId) && isValidNotification(incoming()) &&
+        incoming().createdAt == request.time && (
+          isActiveStaff() ||
+          (incoming().notifType == 'submission' && !('createdByUid' in incoming()))
+        );
+      allow update: if false;
+      allow delete: if isValidId(notifId) && isSuperAdmin();
+    }
+
+    match /notification_reads/{readId} {
+      allow get: if isValidId(readId) && isActiveStaff() && existing().uid == request.auth.uid;
+      allow list: if isActiveStaff() && resource.data.uid == request.auth.uid;
+      allow create: if isValidId(readId) && isActiveStaff() && isValidNotificationRead(incoming()) &&
+        incoming().readAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(readId) && isActiveStaff() && existing().uid == request.auth.uid;
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isManagementOrAdmin();
+      allow list: if isManagementOrAdmin();
+      allow create: if isValidId(logId) && isActiveStaff() && isValidActivityLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /backup_logs/{backupId} {
+      allow get: if isValidId(backupId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(backupId) && isSuperAdmin() && isValidBackupLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /committee_members/{memberId} {
+      allow get: if isValidId(memberId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(memberId) && canManageHeritage() && isValidCommitteeMember(incoming()) &&
+        (!('contactInfo' in incoming()) || incoming().contactInfo == '') &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(memberId) && canManageHeritage() && isValidCommitteeMember(incoming()) &&
+        (!('contactInfo' in incoming()) || incoming().contactInfo == '' || (('contactInfo' in existing()) && incoming().contactInfo == existing().contactInfo)) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'position', 'termLabel', 'termStartYear', 'isCurrentTerm',
+            'contactInfo', 'avatarUrl', 'bioNote', 'sortOrder', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'position', 'termLabel', 'termStartYear', 'isCurrentTerm',
+            'contactInfo', 'avatarUrl', 'bioNote', 'sortOrder', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(memberId) && isManagementOrAdmin();
+    }
+
+    match /committee_private_contacts/{memberId} {
+      allow get: if isValidId(memberId) && isManagementOrAdmin();
+      allow list: if isManagementOrAdmin();
+      allow create: if isValidId(memberId) && isManagementOrAdmin() && isValidCommitteePrivateContact(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(memberId) && isManagementOrAdmin() && isValidCommitteePrivateContact(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['contactInfo', 'updatedByUid', 'updatedAt']);
+      allow delete: if isValidId(memberId) && isManagementOrAdmin();
+    }
+
+    match /benefactors_partners/{partnerId} {
+      allow get: if isValidId(partnerId) && (existing().isPublished == true || isActiveStaff());
+      allow list: if resource.data.isPublished == true || isActiveStaff();
+      allow create: if isValidId(partnerId) && canManageHeritage() && isValidBenefactorPartner(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isManagementOrAdmin() || incoming().isPublished == false);
+      allow update: if isValidId(partnerId) && canManageHeritage() && isValidBenefactorPartner(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'entityType', 'roleOrContribution', 'periodOrYear',
+            'contactOrAddress', 'avatarOrLogoUrl', 'notes', 'sortOrder', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'entityType', 'roleOrContribution', 'periodOrYear',
+            'contactOrAddress', 'avatarOrLogoUrl', 'notes', 'sortOrder', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(partnerId) && isManagementOrAdmin();
+    }
+  }
+}

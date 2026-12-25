@@ -19,7 +19,7 @@ export function SiteFooter({
             <img
               src={settings.logoUrl || AUTHENTIC_TEMPLE_IMAGES.emblem}
               alt={settings.siteName}
-              className="w-12 h-12 rounded-full object-cover border border-[#D7B875]/60"
+              className="w-12 h-12 rounded-full object-contain bg-[#FBF8F0] border border-[#D7B875]/60 shrink-0"
             />
             <div>
               <h3 className="font-serif-heritage text-xl font-semibold text-[#FBF8F0]">

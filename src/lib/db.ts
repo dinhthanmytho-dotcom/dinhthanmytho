@@ -772,8 +772,50 @@ const BACKUP_COLLECTIONS = [
   'media_items',
   'media_collections',
   'committee_members',
+  'committee_private_contacts',
   'benefactors_partners',
 ] as const;
+
+export async function fetchCommitteePrivateContacts(): Promise<Record<string, string>> {
+  try {
+    const snap = await getDocs(query(collection(db, 'committee_private_contacts'), limit(150)));
+    const map: Record<string, string> = {};
+    snap.docs.forEach((d) => {
+      const data = d.data() as { contactInfo?: unknown };
+      if (typeof data.contactInfo === 'string' && data.contactInfo.trim()) {
+        map[d.id] = data.contactInfo.trim();
+      }
+    });
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'committee_private_contacts');
+    return {};
+  }
+}
+
+export async function saveCommitteePrivateContact(
+  memberId: string,
+  contactInfo: string,
+  actorUid: string,
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'committee_private_contacts', memberId), {
+      contactInfo: contactInfo.trim().slice(0, 160),
+      updatedByUid: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `committee_private_contacts/${memberId}`);
+  }
+}
+
+export async function deleteCommitteePrivateContact(memberId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'committee_private_contacts', memberId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `committee_private_contacts/${memberId}`);
+  }
+}
 
 export async function exportDatabaseBackup(actor: StaffAccount): Promise<{
   exportedAt: string;
@@ -827,12 +869,14 @@ export async function restoreDatabaseFromBackup(
       const sanitized = { ...row.data };
       delete sanitized.createdAt;
       delete sanitized.updatedAt;
-      if (colName === 'site_settings') {
+      if (colName === 'site_settings' || colName === 'committee_private_contacts') {
         sanitized.updatedByUid = actor.uid;
       }
       await setDoc(doc(db, colName, row.id), {
         ...sanitized,
-        ...(colName !== 'site_settings' && colName !== 'roles' ? { createdAt: serverTimestamp() } : {}),
+        ...(colName !== 'site_settings' && colName !== 'roles' && colName !== 'committee_private_contacts'
+          ? { createdAt: serverTimestamp() }
+          : {}),
         updatedAt: serverTimestamp(),
       });
       restored += 1;

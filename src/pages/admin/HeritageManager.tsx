@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Edit3, Plus, Save, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, Edit3, FileText, Plus, Save, Trash2, Upload, X } from 'lucide-react';
 import type {
   DeityRecord,
   HistoryMilestone,
@@ -21,7 +21,9 @@ import {
 } from '../../lib/db.ts';
 import { toVietnameseError } from '../../lib/errorMessages.ts';
 import { uploadStaffFile } from '../../lib/uploadClient.ts';
+import { sanitizeRichHtml } from '../../lib/richText.ts';
 import { ConfirmModal } from '../../components/ConfirmModal.tsx';
+import { RichTextEditor } from '../../components/RichTextEditor.tsx';
 
 export function HeritageManager({
   currentUser,
@@ -38,6 +40,7 @@ export function HeritageManager({
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState(false);
 
   const [editHistory, setEditHistory] = useState<Partial<HistoryMilestone> | null>(null);
   const [editDeity, setEditDeity] = useState<Partial<DeityRecord> | null>(null);
@@ -79,12 +82,47 @@ export function HeritageManager({
   }, [section]);
 
   const handleUploadAsset = async (file: File, onUrl: (url: string) => void) => {
+    setUploadingAsset(true);
     setErrorMsg('');
     try {
       const res = await uploadStaffFile(file, canPublish ? 'public' : 'internal');
       onUrl(res.fileUrl);
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể tải tệp lên hệ thống.'));
+    } finally {
+      setUploadingAsset(false);
+    }
+  };
+
+  const handleUploadMultipleAssets = async (
+    fileList: FileList | null,
+    remainingSlots: number,
+    onUrls: (urls: string[]) => void,
+  ) => {
+    if (!fileList || fileList.length === 0) return;
+    if (remainingSlots <= 0) {
+      setErrorMsg('Đã đạt giới hạn số lượng tệp đính kèm.');
+      return;
+    }
+    const files = Array.from(fileList).slice(0, remainingSlots);
+    setUploadingAsset(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    const uploaded: string[] = [];
+    try {
+      for (let i = 0; i < files.length; i += 1) {
+        setStatusMsg(`Đang tải ${i + 1}/${files.length}: ${files[i].name}...`);
+        const res = await uploadStaffFile(files[i], canPublish ? 'public' : 'internal');
+        uploaded.push(res.fileUrl);
+      }
+      if (uploaded.length > 0) onUrls(uploaded);
+      setStatusMsg(`Đã tải lên ${uploaded.length} tệp thành công.`);
+    } catch (err) {
+      if (uploaded.length > 0) onUrls(uploaded);
+      setErrorMsg(toVietnameseError(err, 'Chưa thể tải xong tất cả tệp đính kèm.'));
+      setStatusMsg('');
+    } finally {
+      setUploadingAsset(false);
     }
   };
 
@@ -105,7 +143,7 @@ export function HeritageManager({
         title: editHistory.title.trim(),
         periodLabel: editHistory.periodLabel.trim(),
         yearSort: Number(editHistory.yearSort || 1900),
-        content: editHistory.content.trim(),
+        content: sanitizeRichHtml(editHistory.content || ''),
         imageUrl: (editHistory.imageUrl || '').trim(),
         referenceDocUrl: (editHistory.referenceDocUrl || '').trim(),
         source: (editHistory.source || '').trim(),
@@ -169,8 +207,8 @@ export function HeritageManager({
         deityName: (editDeity.deityName || '').trim(),
         recordType: editDeity.recordType || 'than_tich',
         sourceClassification: editDeity.sourceClassification || 'dang_nghien_cuu',
-        content: editDeity.content.trim(),
-        ritualNotes: (editDeity.ritualNotes || '').trim(),
+        content: sanitizeRichHtml(editDeity.content || ''),
+        ritualNotes: sanitizeRichHtml(editDeity.ritualNotes || ''),
         imageUrls: (editDeity.imageUrls || []).slice(0, 10),
         attachmentUrls: (editDeity.attachmentUrls || []).slice(0, 5),
         source: (editDeity.source || '').trim(),
@@ -218,7 +256,7 @@ export function HeritageManager({
         docType: editSacPhong.docType || 'sac_phong',
         era: (editSacPhong.era || '').trim(),
         dynasty: (editSacPhong.dynasty || '').trim(),
-        description: (editSacPhong.description || '').trim(),
+        description: sanitizeRichHtml(editSacPhong.description || ''),
         origin: (editSacPhong.origin || '').trim(),
         providerName: (editSacPhong.providerName || '').trim(),
         verifierName: (editSacPhong.verifierName || '').trim(),
@@ -226,7 +264,7 @@ export function HeritageManager({
         originalImageUrl: (editSacPhong.originalImageUrl || '').trim(),
         hanNomText: (editSacPhong.hanNomText || '').trim(),
         transliteration: (editSacPhong.transliteration || '').trim(),
-        vietnameseTranslation: (editSacPhong.vietnameseTranslation || '').trim(),
+        vietnameseTranslation: sanitizeRichHtml(editSacPhong.vietnameseTranslation || ''),
         relatedFileUrls: (editSacPhong.relatedFileUrls || []).slice(0, 5),
         verificationStatus: editSacPhong.verificationStatus || 'needs_verification',
         isPublished: canPublish ? Boolean(editSacPhong.isPublished) : false,
@@ -415,13 +453,13 @@ export function HeritageManager({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Nội dung chi tiết *</label>
-            <textarea
-              rows={5}
-              required
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Nội dung chi tiết *</label>
+            <RichTextEditor
               value={editHistory.content || ''}
-              onChange={(e) => setEditHistory({ ...editHistory, content: e.target.value })}
-              className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              onChange={(nextHtml) => setEditHistory((prev) => (prev ? { ...prev, content: nextHtml } : prev))}
+              placeholder="Trình bày nội dung mốc lịch sử, nguồn trích dẫn và hình ảnh minh họa..."
+              minHeightClass="min-h-[220px]"
+              canPublish={canPublish}
             />
           </div>
 
@@ -490,11 +528,11 @@ export function HeritageManager({
           <div className="flex gap-2 pt-2">
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold"
+              disabled={saving || uploadingAsset}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'Đang lưu...' : 'Lưu mốc lịch sử'}</span>
+              <span>{saving ? 'Đang lưu...' : uploadingAsset ? 'Đang tải tệp...' : 'Lưu mốc lịch sử'}</span>
             </button>
             <button
               type="button"
@@ -590,57 +628,151 @@ export function HeritageManager({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Nội dung *</label>
-            <textarea
-              rows={5}
-              required
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Nội dung *</label>
+            <RichTextEditor
               value={editDeity.content || ''}
-              onChange={(e) => setEditDeity({ ...editDeity, content: e.target.value })}
-              className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              onChange={(nextHtml) => setEditDeity((prev) => (prev ? { ...prev, content: nextHtml } : prev))}
+              placeholder="Nội dung chi tiết về đối tượng thờ tự, thần tích, truyền thuyết..."
+              minHeightClass="min-h-[220px]"
+              canPublish={canPublish}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Ghi chú nghi thức truyền thống</label>
-            <textarea
-              rows={3}
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Ghi chú nghi thức truyền thống</label>
+            <RichTextEditor
               value={editDeity.ritualNotes || ''}
-              onChange={(e) => setEditDeity({ ...editDeity, ritualNotes: e.target.value })}
+              onChange={(nextHtml) => setEditDeity((prev) => (prev ? { ...prev, ritualNotes: nextHtml } : prev))}
+              placeholder="Ghi chú nghi lễ, lễ phẩm truyền thống..."
+              minHeightClass="min-h-[150px]"
+              canPublish={canPublish}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#493326] mb-1">Nguồn tư liệu</label>
+            <input
+              type="text"
+              value={editDeity.source || ''}
+              onChange={(e) => setEditDeity({ ...editDeity, source: e.target.value })}
               className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#493326] mb-1">Nguồn tư liệu</label>
-              <input
-                type="text"
-                value={editDeity.source || ''}
-                onChange={(e) => setEditDeity({ ...editDeity, source: e.target.value })}
-                className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#493326] mb-1">
-                Đính kèm hình ảnh không gian thờ tự ({(editDeity.imageUrls || []).length}/10)
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[#493326]">
+                Đính kèm nhiều hình ảnh không gian thờ tự ({(editDeity.imageUrls || []).length}/10)
               </label>
-              <label className="inline-flex items-center gap-2 px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium cursor-pointer">
+              <label
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium ${
+                  uploadingAsset ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Thêm ảnh đính kèm</span>
+                <span>{uploadingAsset ? 'Đang tải...' : 'Chọn nhiều ảnh'}</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  multiple
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   className="hidden"
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      handleUploadAsset(f, (url) =>
-                        setEditDeity({ ...editDeity, imageUrls: [...(editDeity.imageUrls || []), url].slice(0, 10) }),
-                      );
-                    }
+                    const remaining = 10 - (editDeity.imageUrls || []).length;
+                    handleUploadMultipleAssets(e.target.files, remaining, (urls) =>
+                      setEditDeity((prev) =>
+                        prev ? { ...prev, imageUrls: [...(prev.imageUrls || []), ...urls].slice(0, 10) } : prev,
+                      ),
+                    );
+                    e.target.value = '';
                   }}
                 />
               </label>
+              {(editDeity.imageUrls || []).length > 0 && (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+                  {(editDeity.imageUrls || []).map((url, idx) => (
+                    <div key={`${url}_${idx}`} className="relative rounded border border-[#D7B875]/60 bg-[#F5EBD6]/50 p-1">
+                      <img src={url} alt={`Ảnh ${idx + 1}`} className="w-full h-16 object-contain rounded" />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditDeity((prev) =>
+                            prev ? { ...prev, imageUrls: (prev.imageUrls || []).filter((_, i) => i !== idx) } : prev,
+                          )
+                        }
+                        aria-label="Xóa ảnh"
+                        className="absolute -top-1.5 -right-1.5 p-0.5 rounded-full bg-[#7D1F25] text-white"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[#493326]">
+                Tài liệu đính kèm ({(editDeity.attachmentUrls || []).length}/5)
+              </label>
+              <label
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium ${
+                  uploadingAsset ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingAsset ? 'Đang tải...' : 'Chọn nhiều tệp (PDF/Word)'}</span>
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  className="hidden"
+                  onChange={(e) => {
+                    const remaining = 5 - (editDeity.attachmentUrls || []).length;
+                    handleUploadMultipleAssets(e.target.files, remaining, (urls) =>
+                      setEditDeity((prev) =>
+                        prev
+                          ? { ...prev, attachmentUrls: [...(prev.attachmentUrls || []), ...urls].slice(0, 5) }
+                          : prev,
+                      ),
+                    );
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              {(editDeity.attachmentUrls || []).length > 0 && (
+                <ul className="space-y-1.5 pt-1">
+                  {(editDeity.attachmentUrls || []).map((url, idx) => (
+                    <li
+                      key={`${url}_${idx}`}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#FBF8F0] border border-[#D7B875]/50 text-xs"
+                    >
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-[#7D1F25] hover:underline truncate"
+                      >
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Tài liệu {idx + 1}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditDeity((prev) =>
+                            prev
+                              ? { ...prev, attachmentUrls: (prev.attachmentUrls || []).filter((_, i) => i !== idx) }
+                              : prev,
+                          )
+                        }
+                        aria-label="Xóa tệp"
+                        className="text-[#7D1F25]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
 
@@ -658,11 +790,11 @@ export function HeritageManager({
           <div className="flex gap-2 pt-2">
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold"
+              disabled={saving || uploadingAsset}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</span>
+              <span>{saving ? 'Đang lưu...' : uploadingAsset ? 'Đang tải tệp...' : 'Lưu hồ sơ'}</span>
             </button>
             <button
               type="button"
@@ -827,20 +959,21 @@ export function HeritageManager({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Mô tả tổng quát</label>
-            <textarea
-              rows={2}
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Mô tả tổng quát</label>
+            <RichTextEditor
               value={editSacPhong.description || ''}
-              onChange={(e) => setEditSacPhong({ ...editSacPhong, description: e.target.value })}
-              className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              onChange={(nextHtml) => setEditSacPhong((prev) => (prev ? { ...prev, description: nextHtml } : prev))}
+              placeholder="Mô tả khái quát hiện vật, chất liệu, tình trạng..."
+              minHeightClass="min-h-[140px]"
+              canPublish={canPublish}
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-[#493326] mb-1">Văn bản Hán Nôm</label>
               <textarea
-                rows={4}
+                rows={5}
                 value={editSacPhong.hanNomText || ''}
                 onChange={(e) => setEditSacPhong({ ...editSacPhong, hanNomText: e.target.value })}
                 className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
@@ -849,21 +982,90 @@ export function HeritageManager({
             <div>
               <label className="block text-xs font-semibold text-[#493326] mb-1">Bản phiên âm</label>
               <textarea
-                rows={4}
+                rows={5}
                 value={editSacPhong.transliteration || ''}
                 onChange={(e) => setEditSacPhong({ ...editSacPhong, transliteration: e.target.value })}
                 className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#493326] mb-1">Bản dịch tiếng Việt</label>
-              <textarea
-                rows={4}
-                value={editSacPhong.vietnameseTranslation || ''}
-                onChange={(e) => setEditSacPhong({ ...editSacPhong, vietnameseTranslation: e.target.value })}
-                className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Bản dịch tiếng Việt</label>
+            <RichTextEditor
+              value={editSacPhong.vietnameseTranslation || ''}
+              onChange={(nextHtml) =>
+                setEditSacPhong((prev) => (prev ? { ...prev, vietnameseTranslation: nextHtml } : prev))
+              }
+              placeholder="Nhập bản dịch tiếng Việt đã được thẩm định..."
+              minHeightClass="min-h-[180px]"
+              canPublish={canPublish}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-[#493326]">
+              Tài liệu / ảnh phụ đính kèm ({(editSacPhong.relatedFileUrls || []).length}/5)
+            </label>
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium ${
+                uploadingAsset ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{uploadingAsset ? 'Đang tải...' : 'Chọn nhiều ảnh / tệp (PDF/Word)'}</span>
+              <input
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,image/jpeg,image/png,image/webp,application/pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const remaining = 5 - (editSacPhong.relatedFileUrls || []).length;
+                  handleUploadMultipleAssets(e.target.files, remaining, (urls) =>
+                    setEditSacPhong((prev) =>
+                      prev
+                        ? { ...prev, relatedFileUrls: [...(prev.relatedFileUrls || []), ...urls].slice(0, 5) }
+                        : prev,
+                    ),
+                  );
+                  e.target.value = '';
+                }}
               />
-            </div>
+            </label>
+            {(editSacPhong.relatedFileUrls || []).length > 0 && (
+              <ul className="space-y-1.5 pt-1">
+                {(editSacPhong.relatedFileUrls || []).map((url, idx) => (
+                  <li
+                    key={`${url}_${idx}`}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#FBF8F0] border border-[#D7B875]/50 text-xs"
+                  >
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[#7D1F25] hover:underline truncate"
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Tài liệu {idx + 1}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditSacPhong((prev) =>
+                          prev
+                            ? { ...prev, relatedFileUrls: (prev.relatedFileUrls || []).filter((_, i) => i !== idx) }
+                            : prev,
+                        )
+                      }
+                      aria-label="Xóa tệp"
+                      className="text-[#7D1F25]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {canPublish && (
@@ -880,11 +1082,11 @@ export function HeritageManager({
           <div className="flex gap-2 pt-2">
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold"
+              disabled={saving || uploadingAsset}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'Đang lưu...' : 'Lưu hồ sơ'}</span>
+              <span>{saving ? 'Đang lưu...' : uploadingAsset ? 'Đang tải tệp...' : 'Lưu hồ sơ'}</span>
             </button>
             <button
               type="button"

@@ -482,6 +482,7 @@ export function WebsiteSettingsView({
 }) {
   const [form, setForm] = useState<SiteSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [uploadingField, setUploadingField] = useState<'logo' | 'hero' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
 
@@ -602,18 +603,35 @@ export function WebsiteSettingsView({
                 onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
                 className="flex-1 px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0]"
               />
-              <label className="px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium cursor-pointer shrink-0">
+              <label
+                className={`px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium shrink-0 ${
+                  uploadingField ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
                 <Upload className="w-3.5 h-3.5 inline mr-1" />
-                Tải ảnh
+                {uploadingField === 'logo' ? 'Đang tải...' : 'Tải ảnh'}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   className="hidden"
+                  disabled={Boolean(uploadingField)}
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
-                    if (f) {
+                    e.target.value = '';
+                    if (!f) return;
+                    setUploadingField('logo');
+                    setErrorMsg('');
+                    setStatusMsg('');
+                    try {
                       const res = await uploadStaffFile(f, 'public');
-                      setForm({ ...form, logoUrl: res.fileUrl });
+                      setForm((prev) => ({ ...prev, logoUrl: res.fileUrl }));
+                      setStatusMsg(
+                        'Đã xuất bản ảnh logo lên GitHub Pages (lưu lâu dài). Hãy bấm lưu cấu hình; ảnh có thể mất 30–60 giây để hiển thị công khai.',
+                      );
+                    } catch (err) {
+                      setErrorMsg(toVietnameseError(err, 'Không thể tải ảnh logo.'));
+                    } finally {
+                      setUploadingField(null);
                     }
                   }}
                 />
@@ -629,18 +647,35 @@ export function WebsiteSettingsView({
                 onChange={(e) => setForm({ ...form, heroImageUrl: e.target.value })}
                 className="flex-1 px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0]"
               />
-              <label className="px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium cursor-pointer shrink-0">
+              <label
+                className={`px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium shrink-0 ${
+                  uploadingField ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
                 <Upload className="w-3.5 h-3.5 inline mr-1" />
-                Tải ảnh
+                {uploadingField === 'hero' ? 'Đang tải...' : 'Tải ảnh'}
                 <input
                   type="file"
-                  accept="image/*"
+                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                   className="hidden"
+                  disabled={Boolean(uploadingField)}
                   onChange={async (e) => {
                     const f = e.target.files?.[0];
-                    if (f) {
+                    e.target.value = '';
+                    if (!f) return;
+                    setUploadingField('hero');
+                    setErrorMsg('');
+                    setStatusMsg('');
+                    try {
                       const res = await uploadStaffFile(f, 'public');
-                      setForm({ ...form, heroImageUrl: res.fileUrl });
+                      setForm((prev) => ({ ...prev, heroImageUrl: res.fileUrl }));
+                      setStatusMsg(
+                        'Đã xuất bản ảnh bìa Trang chủ lên GitHub Pages (lưu lâu dài). Hãy bấm lưu cấu hình; ảnh có thể mất 30–60 giây để hiển thị công khai.',
+                      );
+                    } catch (err) {
+                      setErrorMsg(toVietnameseError(err, 'Không thể tải ảnh bìa Trang chủ.'));
+                    } finally {
+                      setUploadingField(null);
                     }
                   }}
                 />
@@ -734,11 +769,11 @@ export function WebsiteSettingsView({
         <div className="pt-2">
           <button
             type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold"
+            disabled={saving || Boolean(uploadingField)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
-            <span>{saving ? 'Đang lưu cấu hình...' : 'Lưu cấu hình website'}</span>
+            <span>{saving ? 'Đang lưu cấu hình...' : uploadingField ? 'Đang tải ảnh...' : 'Lưu cấu hình website'}</span>
           </button>
         </div>
       </form>

@@ -340,11 +340,11 @@ export function SubmissionsReviewManager({ currentUser }: { currentUser: StaffAc
                   {(mediaPreview || docPreview) && (
                     <div className="w-full md:w-56 shrink-0 space-y-2">
                       {mediaPreview && kind === 'image' && (
-                        <a href={mediaPreview} target="_blank" rel="noreferrer" className="block rounded overflow-hidden border border-[#D7B875]">
+                        <a href={mediaPreview} target="_blank" rel="noreferrer" className="block rounded overflow-hidden border border-[#D7B875] bg-[#F5EBD6]/55 p-1 flex items-center justify-center">
                           <ResilientImage
                             src={mediaPreview}
                             alt={sub.title}
-                            className="w-full h-36 object-cover"
+                            className="w-full h-auto max-h-56 object-contain"
                             fallbackTitle={sub.title}
                           />
                         </a>

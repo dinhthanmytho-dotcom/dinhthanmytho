@@ -2,8 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, ExternalLink, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MediaItem } from '../types.ts';
 import { MEDIA_CATEGORY_LABELS } from '../types.ts';
-import { formatBytesVi } from '../lib/errorMessages.ts';
-import { resolveDisplayUrl } from '../lib/uploadClient.ts';
+import { downloadMediaFile, resolveDisplayUrl } from '../lib/uploadClient.ts';
 
 function toYouTubeEmbedUrl(url: string): string | null {
   try {
@@ -35,6 +34,21 @@ export function MediaLightboxModal({
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [loadingUrl, setLoadingUrl] = useState(true);
   const [zoom, setZoom] = useState(1);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+
+  const handleDownload = async () => {
+    if (!resolvedUrl || downloading) return;
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      await downloadMediaFile(resolvedUrl, item.title || 'tu-lieu-dinh-than-my-tho');
+    } catch {
+      setDownloadError('Không thể tải trực tiếp tệp này trong khung xem. Vui lòng thử lại hoặc mở nguồn gốc.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -67,8 +81,8 @@ export function MediaLightboxModal({
       <div className="bg-[#FBF8F0] border border-[#D7B875]/60 rounded-lg max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-4 sm:px-6 py-3.5 border-b border-[#D7B875]/40 flex items-center justify-between gap-4 bg-[#F5EBD6]/70">
           <div className="min-w-0">
-            <p className="text-xs text-[#7D1F25] font-mono-code">
-              {item.mediaCode} · {MEDIA_CATEGORY_LABELS[item.category]}
+            <p className="text-xs text-[#7D1F25] font-medium">
+              {MEDIA_CATEGORY_LABELS[item.category]}
             </p>
             <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] truncate">
               {item.title}
@@ -85,7 +99,7 @@ export function MediaLightboxModal({
                 >
                   <ZoomOut className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono-code tabular-nums text-[#493326] w-12 text-center">
+                <span className="text-xs tabular-nums text-[#493326] w-12 text-center">
                   {Math.round(zoom * 100)}%
                 </span>
                 <button
@@ -175,22 +189,6 @@ export function MediaLightboxModal({
             )}
 
             <dl className="divide-y divide-[#D7B875]/30 border-y border-[#D7B875]/30 text-xs">
-              <div className="py-2 flex justify-between gap-3">
-                <dt className="text-[#493326]/70">Mã tư liệu</dt>
-                <dd className="font-mono-code font-medium">{item.mediaCode}</dd>
-              </div>
-              <div className="py-2 flex justify-between gap-3">
-                <dt className="text-[#493326]/70">Nguồn lưu trữ</dt>
-                <dd className="text-right">
-                  {item.storageSource === 'youtube_embed'
-                    ? 'Nhúng từ YouTube'
-                    : item.storageSource === 'external_url'
-                      ? 'Liên kết ngoài'
-                      : item.storageSource === 'camera_capture'
-                        ? 'Chụp/Quay trực tiếp'
-                        : 'Lưu trữ tại hệ thống'}
-                </dd>
-              </div>
               {item.capturedDate && (
                 <div className="py-2 flex justify-between gap-3">
                   <dt className="text-[#493326]/70">Thời gian ghi nhận</dt>
@@ -221,36 +219,34 @@ export function MediaLightboxModal({
                   <dd className="text-right">{item.eventName}</dd>
                 </div>
               )}
-              {item.fileSizeBytes && (
-                <div className="py-2 flex justify-between gap-3">
-                  <dt className="text-[#493326]/70">Dung lượng tệp</dt>
-                  <dd className="font-mono-code">{formatBytesVi(item.fileSizeBytes)}</dd>
-                </div>
-              )}
             </dl>
 
-            <div className="pt-2 flex flex-wrap gap-2">
-              {item.allowDownload && resolvedUrl && item.storageSource !== 'youtube_embed' && (
-                <a
-                  href={resolvedUrl}
-                  download
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#7D1F25] text-[#FBF8F0] text-xs font-medium hover:bg-[#632027] transition-colors"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Tải tư liệu</span>
-                </a>
-              )}
-              {item.storageSource === 'external_url' && (
-                <a
-                  href={item.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#A77B38] text-[#493326] text-xs font-medium hover:bg-[#F5EBD6] transition-colors"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  <span>Mở nguồn gốc</span>
-                </a>
-              )}
+            <div className="pt-2 space-y-2">
+              <div className="flex flex-wrap gap-2">
+                {item.allowDownload && resolvedUrl && item.storageSource !== 'youtube_embed' && (
+                  <button
+                    type="button"
+                    disabled={downloading}
+                    onClick={handleDownload}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#7D1F25] text-[#FBF8F0] text-xs font-medium hover:bg-[#632027] transition-colors disabled:opacity-60"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{downloading ? 'Đang tải...' : 'Tải tư liệu'}</span>
+                  </button>
+                )}
+                {item.storageSource === 'external_url' && (
+                  <a
+                    href={item.fileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-md border border-[#A77B38] text-[#493326] text-xs font-medium hover:bg-[#F5EBD6] transition-colors"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Mở nguồn gốc</span>
+                  </a>
+                )}
+              </div>
+              {downloadError && <p className="text-xs text-[#7D1F25]">{downloadError}</p>}
             </div>
           </div>
         </div>

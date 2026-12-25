@@ -11,14 +11,47 @@ import {
 } from '../../lib/db.ts';
 import { formatDateOnlyVi, toVietnameseError } from '../../lib/errorMessages.ts';
 import { uploadStaffFile } from '../../lib/uploadClient.ts';
+import { sanitizeRichHtml } from '../../lib/richText.ts';
 import { ConfirmModal } from '../../components/ConfirmModal.tsx';
+import { RichTextEditor } from '../../components/RichTextEditor.tsx';
+
+export function buildFestivalEventPayload(params: {
+  editing: Partial<FestivalEvent>;
+  currentUser: Pick<StaffAccount, 'uid' | 'role'>;
+  originalEvent?: FestivalEvent;
+}): { isNew: boolean; payload: Record<string, unknown> } {
+  const { editing, currentUser, originalEvent } = params;
+  const isNew = !editing.id;
+  const canPublish = currentUser.role === 'super_admin' || currentUser.role === 'management_board';
+  const preservedIsPublished = isNew
+    ? false
+    : Boolean(originalEvent ? originalEvent.isPublished : editing.isPublished);
+  const payload: Record<string, unknown> = {
+    title: (editing.title || '').trim(),
+    year: Number(editing.year || new Date().getFullYear()),
+    eventDate: (editing.eventDate || '').trim(),
+    lunarDate: (editing.lunarDate || '').trim(),
+    timeRange: (editing.timeRange || '').trim(),
+    location: (editing.location || '').trim(),
+    program: sanitizeRichHtml(editing.program || ''),
+    content: sanitizeRichHtml(editing.content || ''),
+    coverImageUrl: (editing.coverImageUrl || '').trim(),
+    status: editing.status || 'upcoming',
+    isPublished: canPublish ? Boolean(editing.isPublished) : preservedIsPublished,
+  };
+  if (isNew) payload.createdByUid = currentUser.uid;
+  return { isNew, payload };
+}
 
 export function FestivalsManager({ currentUser }: { currentUser: StaffAccount }) {
   const [events, setEvents] = useState<FestivalEvent[]>([]);
   const [editing, setEditing] = useState<Partial<FestivalEvent> | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
   const [confirmEvent, setConfirmEvent] = useState<FestivalEvent | null>(null);
 
   const canPublish = currentUser.role === 'super_admin' || currentUser.role === 'management_board';
@@ -40,6 +73,22 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
     loadEvents();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    };
+  }, [coverPreviewUrl]);
+
+  const resetEditor = (next: Partial<FestivalEvent> | null) => {
+    setCoverPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    setStatusMsg('');
+    setErrorMsg('');
+    setEditing(next);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !editing.title || !editing.eventDate || !editing.location) {
@@ -49,22 +98,9 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
     setSaving(true);
     setErrorMsg('');
     try {
-      const isNew = !editing.id;
+      const originalEvent = editing.id ? events.find((item) => item.id === editing.id) : undefined;
+      const { isNew, payload } = buildFestivalEventPayload({ editing, currentUser, originalEvent });
       const docId = editing.id || generateDocId('ev');
-      const payload: Record<string, unknown> = {
-        title: editing.title.trim(),
-        year: Number(editing.year || new Date().getFullYear()),
-        eventDate: editing.eventDate.trim(),
-        lunarDate: (editing.lunarDate || '').trim(),
-        timeRange: (editing.timeRange || '').trim(),
-        location: editing.location.trim(),
-        program: (editing.program || '').trim(),
-        content: (editing.content || '').trim(),
-        coverImageUrl: (editing.coverImageUrl || '').trim(),
-        status: editing.status || 'upcoming',
-        isPublished: canPublish ? Boolean(editing.isPublished) : false,
-      };
-      if (isNew) payload.createdByUid = currentUser.uid;
       await saveDocumentWithId('festivals_events', docId, payload, isNew);
       await logActivitySafe({
         actorUid: currentUser.uid,
@@ -76,7 +112,7 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
         result: 'success',
         summary: `${isNew ? 'Tạo' : 'Cập nhật'} sự kiện "${payload.title}".`,
       });
-      setEditing(null);
+      resetEditor(null);
       await loadEvents();
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Chưa thể lưu sự kiện.'));
@@ -106,7 +142,7 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
           <button
             type="button"
             onClick={() =>
-              setEditing({
+              resetEditor({
                 title: '',
                 year: new Date().getFullYear(),
                 eventDate: new Date().toISOString().split('T')[0],
@@ -223,43 +259,76 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
                   onChange={(e) => setEditing({ ...editing, coverImageUrl: e.target.value })}
                   className="flex-1 px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
                 />
-                <label className="px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium cursor-pointer">
+                <label
+                  className={`px-3 py-2 rounded bg-[#F5EBD6] border border-[#A77B38] text-xs font-medium shrink-0 ${
+                    uploadingCover ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                  }`}
+                >
                   <Upload className="w-3.5 h-3.5 inline mr-1" />
-                  Tải ảnh
+                  {uploadingCover ? 'Đang tải...' : 'Tải ảnh'}
                   <input
                     type="file"
-                    accept="image/*"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
                     className="hidden"
+                    disabled={uploadingCover}
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
-                      if (f) {
+                      e.target.value = '';
+                      if (!f) return;
+                      setUploadingCover(true);
+                      setErrorMsg('');
+                      setStatusMsg('');
+                      try {
                         const res = await uploadStaffFile(f, canPublish ? 'public' : 'internal');
-                        setEditing({ ...editing, coverImageUrl: res.fileUrl });
+                        if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+                        setCoverPreviewUrl(URL.createObjectURL(f));
+                        setEditing((prev) => (prev ? { ...prev, coverImageUrl: res.fileUrl } : prev));
+                        setStatusMsg(
+                          canPublish
+                            ? 'Đã xuất bản ảnh bìa lên GitHub Pages (lưu lâu dài). Hãy bấm "Lưu sự kiện"; ảnh có thể mất 30–60 giây để hiển thị công khai.'
+                            : 'Đã tải ảnh lên vùng chờ duyệt nội bộ.',
+                        );
+                      } catch (err) {
+                        setErrorMsg(toVietnameseError(err, 'Không thể tải ảnh bìa sự kiện.'));
+                      } finally {
+                        setUploadingCover(false);
                       }
                     }}
                   />
                 </label>
               </div>
+              {statusMsg && <p className="mt-1 text-[11px] text-[#1A5D38]">{statusMsg}</p>}
+              {(coverPreviewUrl || editing.coverImageUrl) && (
+                <div className="mt-2 p-2 rounded border border-[#D7B875]/50 bg-[#F5EBD6]/50 flex items-center justify-center">
+                  <img
+                    src={coverPreviewUrl || editing.coverImageUrl}
+                    alt="Xem trước ảnh bìa sự kiện"
+                    className="max-h-48 w-auto object-contain rounded"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Nội dung giới thiệu</label>
-            <textarea
-              rows={3}
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Nội dung giới thiệu</label>
+            <RichTextEditor
               value={editing.content || ''}
-              onChange={(e) => setEditing({ ...editing, content: e.target.value })}
-              className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              onChange={(nextHtml) => setEditing((prev) => (prev ? { ...prev, content: nextHtml } : prev))}
+              placeholder="Giới thiệu ý nghĩa, thông tin tổ chức lễ hội..."
+              minHeightClass="min-h-[180px]"
+              canPublish={canPublish}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#493326] mb-1">Chương trình lễ hội chi tiết</label>
-            <textarea
-              rows={4}
+            <label className="block text-xs font-semibold text-[#493326] mb-1.5">Chương trình lễ hội chi tiết</label>
+            <RichTextEditor
               value={editing.program || ''}
-              onChange={(e) => setEditing({ ...editing, program: e.target.value })}
-              className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              onChange={(nextHtml) => setEditing((prev) => (prev ? { ...prev, program: nextHtml } : prev))}
+              placeholder="Lịch trình các phần lễ, phần hội chi tiết..."
+              minHeightClass="min-h-[200px]"
+              canPublish={canPublish}
             />
           </div>
 
@@ -277,15 +346,15 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold"
+              disabled={saving || uploadingCover}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#7D1F25] text-[#FBF8F0] text-xs font-semibold disabled:opacity-60"
             >
               <Save className="w-4 h-4" />
-              <span>{saving ? 'Đang lưu...' : 'Lưu sự kiện'}</span>
+              <span>{saving ? 'Đang lưu...' : uploadingCover ? 'Đang tải ảnh...' : 'Lưu sự kiện'}</span>
             </button>
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => resetEditor(null)}
               className="px-4 py-2 rounded border border-[#D7B875] text-xs"
             >
               Hủy
@@ -310,7 +379,7 @@ export function FestivalsManager({ currentUser }: { currentUser: StaffAccount })
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setEditing(ev)}
+                    onClick={() => resetEditor(ev)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-[#D7B875] text-xs font-medium"
                   >
                     <Edit3 className="w-3.5 h-3.5" />

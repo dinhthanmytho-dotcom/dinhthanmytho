@@ -441,6 +441,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCommitteePrivateContact(data) {
+      return data.keys().hasAll(['contactInfo', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['contactInfo', 'updatedByUid', 'updatedAt']) &&
+        data.contactInfo is string &&
+        data.contactInfo.size() <= 160 &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidBenefactorPartner(data) {
       return data.keys().hasAll(['name', 'entityType', 'roleOrContribution', 'sortOrder', 'isPublished', 'createdByUid', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -658,11 +667,16 @@ service cloud.firestore {
       allow update: if isValidId(eventId) && canManageArticles() && isValidFestivalEvent(incoming()) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'year', 'eventDate', 'lunarDate', 'timeRange', 'location',
-          'program', 'content', 'coverImageUrl', 'status', 'isPublished', 'updatedAt'
-        ]);
+        incoming().updatedAt == request.time && (
+          (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'year', 'eventDate', 'lunarDate', 'timeRange', 'location',
+            'program', 'content', 'coverImageUrl', 'status', 'isPublished', 'updatedAt'
+          ])) ||
+          (!isManagementOrAdmin() && incoming().isPublished == existing().isPublished && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'year', 'eventDate', 'lunarDate', 'timeRange', 'location',
+            'program', 'content', 'coverImageUrl', 'status', 'updatedAt'
+          ]))
+        );
       allow delete: if isValidId(eventId) && isManagementOrAdmin();
     }
 
@@ -778,11 +792,13 @@ service cloud.firestore {
       allow get: if isValidId(memberId) && (existing().isPublished == true || isActiveStaff());
       allow list: if resource.data.isPublished == true || isActiveStaff();
       allow create: if isValidId(memberId) && canManageHeritage() && isValidCommitteeMember(incoming()) &&
+        (!('contactInfo' in incoming()) || incoming().contactInfo == '') &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (isManagementOrAdmin() || incoming().isPublished == false);
       allow update: if isValidId(memberId) && canManageHeritage() && isValidCommitteeMember(incoming()) &&
+        (!('contactInfo' in incoming()) || incoming().contactInfo == '' || (('contactInfo' in existing()) && incoming().contactInfo == existing().contactInfo)) &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
@@ -795,6 +811,17 @@ service cloud.firestore {
             'contactInfo', 'avatarUrl', 'bioNote', 'sortOrder', 'updatedAt'
           ]))
         );
+      allow delete: if isValidId(memberId) && isManagementOrAdmin();
+    }
+
+    match /committee_private_contacts/{memberId} {
+      allow get: if isValidId(memberId) && isManagementOrAdmin();
+      allow list: if isManagementOrAdmin();
+      allow create: if isValidId(memberId) && isManagementOrAdmin() && isValidCommitteePrivateContact(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(memberId) && isManagementOrAdmin() && isValidCommitteePrivateContact(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['contactInfo', 'updatedByUid', 'updatedAt']);
       allow delete: if isValidId(memberId) && isManagementOrAdmin();
     }
 

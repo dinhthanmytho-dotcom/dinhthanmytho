@@ -1,4 +1,37 @@
 import { auth } from './firebase.ts';
+import { resolveCompatibleUrl, storageRegistry } from './storage/index.ts';
+
+const GITHUB_PUBLIC_MAX_BYTES = 5 * 1024 * 1024;
+const GITHUB_PUBLIC_EXT_MIMES: Record<string, { mime: string; mediaKind: 'image' | 'document' }> = {
+  '.jpg': { mime: 'image/jpeg', mediaKind: 'image' },
+  '.jpeg': { mime: 'image/jpeg', mediaKind: 'image' },
+  '.png': { mime: 'image/png', mediaKind: 'image' },
+  '.webp': { mime: 'image/webp', mediaKind: 'image' },
+  '.pdf': { mime: 'application/pdf', mediaKind: 'document' },
+};
+
+function getNormalizedExtension(name: string): string {
+  const idx = name.lastIndexOf('.');
+  if (idx < 0) return '';
+  return name.slice(idx).toLowerCase();
+}
+
+function buildPublicUploadFileName(originalName: string, ext: string): string {
+  const rand =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  const safeBase = originalName
+    .slice(0, Math.max(0, originalName.lastIndexOf('.')))
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  return `${Date.now()}_${rand}${safeBase ? `_${safeBase}` : ''}${ext}`;
+}
 
 export interface UploadResult {
   fileUrl: string;
@@ -22,6 +55,50 @@ export interface UrlInspectionResult {
   note: string;
 }
 
+function detectStaticFormatFromBytes(
+  bytes: Uint8Array,
+): { ext: string; mime: string; mediaKind: 'image' | 'document' } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: '.jpg', mime: 'image/jpeg', mediaKind: 'image' };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { ext: '.png', mime: 'image/png', mediaKind: 'image' };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { ext: '.webp', mime: 'image/webp', mediaKind: 'image' };
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46
+  ) {
+    return { ext: '.pdf', mime: 'application/pdf', mediaKind: 'document' };
+  }
+  return null;
+}
+
 export async function uploadStaffFile(
   file: File,
   zone: 'public' | 'internal' | 'archive',
@@ -32,6 +109,66 @@ export async function uploadStaffFile(
   if (!user) {
     throw new Error('Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.');
   }
+
+  // Public assets MUST be published permanently to GitHub Pages (never ephemeral ./storage/public)
+  if (zone === 'public') {
+    if (file.size <= 0) {
+      throw new Error('Tệp tải lên đang rỗng (0 byte).');
+    }
+    if (file.size > GITHUB_PUBLIC_MAX_BYTES) {
+      throw new Error('Dung lượng tệp vượt quá giới hạn 5 MB cho kho hiển thị công khai GitHub Pages.');
+    }
+
+    onProgress?.(10);
+    // Sniff real binary signature so renamed/extensionless mobile photos (e.g. Zalo/Messenger) upload cleanly
+    const headerBytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const detected = detectStaticFormatFromBytes(headerBytes);
+    const rawExt = getNormalizedExtension(file.name);
+    const rule = detected || GITHUB_PUBLIC_EXT_MIMES[rawExt];
+    const effectiveExt = detected ? detected.ext : rawExt;
+
+    if (!rule || !effectiveExt) {
+      throw new Error(
+        'Kho công khai GitHub Pages chỉ hỗ trợ ảnh thực tế (.jpg, .jpeg, .png, .webp) và tài liệu (.pdf) tối đa 5 MB. Nếu ảnh ở định dạng HEIC/GIF, hãy chuyển sang JPG hoặc PNG rồi tải lại.',
+      );
+    }
+
+    onProgress?.(20);
+    const uniqueName = buildPublicUploadFileName(file.name, effectiveExt);
+    const targetPath = `public/uploads/${uniqueName}`;
+    const githubAdapter = storageRegistry.require('github_pages');
+    onProgress?.(40);
+
+    const fileRef = await githubAdapter.upload(file, {
+      fileName: uniqueName,
+      mimeType: rule.mime,
+      targetPath,
+      visibility: 'public',
+      assetRole: 'public_display',
+      isApprovedForPublish: true,
+      metadata: {
+        originalName: file.name,
+        source: 'admin_direct_public_upload',
+      },
+    });
+    onProgress?.(100);
+
+    if (!fileRef.publicUrl) {
+      throw new Error('GitHub Pages chưa trả về đường dẫn công khai sau khi xuất bản.');
+    }
+
+    return {
+      fileUrl: fileRef.publicUrl,
+      previewUrl: fileRef.publicUrl,
+      zone: 'public',
+      fileName: uniqueName,
+      originalName: file.name,
+      mediaKind: rule.mediaKind,
+      mimeType: fileRef.mimeType || rule.mime,
+      sizeBytes: fileRef.sizeBytes || file.size,
+    };
+  }
+
   const token = await user.getIdToken();
 
   return new Promise((resolve, reject) => {
@@ -108,10 +245,12 @@ export function uploadCommunityFile(
   });
 }
 
+export { resolveCompatibleUrl };
+
 export async function resolveDisplayUrl(fileUrl: string): Promise<string> {
   if (!fileUrl) return '';
   if (!fileUrl.startsWith('/api/files/private/')) {
-    return fileUrl;
+    return resolveCompatibleUrl(fileUrl);
   }
   await auth.authStateReady();
   const user = auth.currentUser;
@@ -189,4 +328,61 @@ export async function inspectExternalUrl(url: string): Promise<UrlInspectionResu
     throw new Error(data.error || 'Không thể kiểm tra đường dẫn.');
   }
   return data;
+}
+
+function buildDownloadFilename(url: string, suggestedName: string, mimeType?: string): string {
+  const cleaned = suggestedName
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 90);
+
+  let ext = '';
+  try {
+    const pathname = new URL(url, window.location.origin).pathname;
+    const dot = pathname.lastIndexOf('.');
+    if (dot >= 0) ext = pathname.slice(dot).toLowerCase().replace(/[^.a-z0-9]/g, '');
+  } catch {
+    // ignore URL parse error
+  }
+  if (!ext && mimeType) {
+    if (mimeType.includes('png')) ext = '.png';
+    else if (mimeType.includes('webp')) ext = '.webp';
+    else if (mimeType.includes('pdf')) ext = '.pdf';
+    else if (mimeType.includes('jpeg') || mimeType.includes('jpg')) ext = '.jpg';
+  }
+  if (!ext) ext = '.jpg';
+
+  const base = cleaned || `tu_lieu_${Date.now()}`;
+  return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+}
+
+export async function downloadMediaFile(rawUrl: string, suggestedName: string): Promise<void> {
+  const targetUrl = resolveCompatibleUrl(rawUrl);
+  if (!targetUrl) {
+    throw new Error('Không tìm thấy đường dẫn tệp để tải xuống.');
+  }
+  const resp = await fetch(targetUrl, {
+    method: 'GET',
+    mode: 'cors',
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw new Error(`Không thể tải tệp (HTTP ${resp.status}).`);
+  }
+  const blob = await resp.blob();
+  const filename = buildDownloadFilename(targetUrl, suggestedName, blob.type);
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
 }

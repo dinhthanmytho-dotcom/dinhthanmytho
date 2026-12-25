@@ -337,6 +337,15 @@ ${routes
           ? 'internal'
           : requestedZone;
 
+      if (effectiveZone === 'public') {
+        cleanupTemp();
+        res.status(409).json({
+          error:
+            'Kho công khai tạm (/uploads/public) đã được ngưng để tránh mất ảnh khi khởi động lại máy chủ. Vui lòng tải lại trang để xuất bản ảnh trực tiếp lên GitHub Pages.',
+        });
+        return;
+      }
+
       const ext = path.extname(file.originalname || '').toLowerCase();
       const rule = ALLOWED_EXTENSIONS[ext];
       if (!rule) {
@@ -369,13 +378,10 @@ ${routes
 
       fs.renameSync(file.path, targetPath);
 
-      const publicUrl = effectiveZone === 'public' ? `/uploads/public/${safeName}` : `/api/files/private/${effectiveZone}/${safeName}`;
+      const publicUrl = `/api/files/private/${effectiveZone}/${safeName}`;
       const exp = Date.now() + 30 * 60 * 1000;
       const sig = signFileAccess(effectiveZone, safeName, exp);
-      const previewUrl =
-        effectiveZone === 'public'
-          ? publicUrl
-          : `/api/files/private/${effectiveZone}/${safeName}?exp=${exp}&sig=${sig}`;
+      const previewUrl = `/api/files/private/${effectiveZone}/${safeName}?exp=${exp}&sig=${sig}`;
 
       res.json({
         fileUrl: publicUrl,
@@ -503,8 +509,8 @@ ${routes
     res.sendFile(resolved);
   });
 
-  // Move file between zones (e.g., pending -> public/internal on approval, or public -> archive)
-  app.post('/api/files/promote', requireStaffAuth, (req: StaffAuthRequest, res: Response) => {
+  // Move file between zones (e.g., pending -> internal/archive, or pending/internal -> GitHub Pages public)
+  app.post('/api/files/promote', requireStaffAuth, async (req: StaffAuthRequest, res: Response) => {
     if (!['super_admin', 'management_board', 'archivist'].includes(req.staffRole || '')) {
       res.status(403).json({ error: 'Bạn chưa được cấp quyền duyệt hoặc di chuyển tệp lưu trữ.' });
       return;
@@ -532,9 +538,112 @@ ${routes
     }
 
     const srcResolved = resolveConfinedPath(sourceZone, filename);
+    if (!srcResolved || !fs.existsSync(srcResolved)) {
+      res.status(404).json({ error: 'Không tìm thấy tệp nguồn trong hệ thống lưu trữ tạm.' });
+      return;
+    }
+
+    // Promoting to public MUST publish permanently to GitHub Pages (never ephemeral ./storage/public)
+    if (targetZone === 'public') {
+      if (!['super_admin', 'management_board'].includes(req.staffRole || '')) {
+        res.status(403).json({
+          error: 'Chỉ Quản trị viên cao nhất hoặc Ban Quản lý mới có quyền xuất bản tệp lên GitHub Pages công khai.',
+        });
+        return;
+      }
+
+      const cfg = getGitHubPagesConfig();
+      if (!cfg.ready) {
+        res.status(503).json({
+          error: `GitHub Pages chưa được cấu hình trên máy chủ (thiếu: ${cfg.missingConfig.join(', ')}). Tệp tạm vẫn được giữ nguyên để tránh mất dữ liệu.`,
+        });
+        return;
+      }
+
+      const ext = path.extname(filename).toLowerCase();
+      const rule = GITHUB_ALLOWED_STATIC_EXTS[ext];
+      if (!rule) {
+        res.status(400).json({
+          error:
+            'Kho công khai GitHub Pages chỉ hỗ trợ ảnh (.jpg, .jpeg, .png, .webp) và tài liệu (.pdf) tối đa 5 MB. Với video, vui lòng tải lên YouTube rồi dán liên kết YouTube vào thư viện.',
+        });
+        return;
+      }
+
+      let fileBuffer: Buffer;
+      try {
+        fileBuffer = fs.readFileSync(srcResolved);
+      } catch {
+        res.status(500).json({ error: 'Không thể đọc tệp nguồn từ vùng lưu trữ tạm.' });
+        return;
+      }
+
+      if (fileBuffer.length <= 0 || fileBuffer.length > rule.maxBytes) {
+        res.status(400).json({
+          error: 'Dung lượng tệp rỗng hoặc vượt quá giới hạn 5 MB cho kho hiển thị công khai GitHub Pages.',
+        });
+        return;
+      }
+      if (!hasValidStaticMagicBytes(fileBuffer, ext)) {
+        res.status(400).json({
+          error: `Chữ ký nhị phân (magic bytes) không khớp định dạng ${ext}. Đã từ chối xuất bản công khai.`,
+        });
+        return;
+      }
+
+      const canonicalMime =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.pdf'
+              ? 'application/pdf'
+              : 'image/jpeg';
+
+      const baseName = path
+        .basename(filename, ext)
+        .replace(/[^a-zA-Z0-9._-]+/g, '_')
+        .replace(/^_+/, '')
+        .slice(0, 80);
+      const uniqueName = `${baseName || `${Date.now()}_${crypto.randomUUID().slice(0, 8)}`}${ext}`;
+      let targetPath = `public/uploads/${uniqueName}`;
+      const ghResult = await publishStaticBufferToGitHub({
+        cfg,
+        targetPath,
+        buffer: fileBuffer,
+        mimeType: canonicalMime,
+        allowCollisionRename: true,
+      });
+      if (!ghResult.ok) {
+        res.status(ghResult.httpStatus).json({ error: ghResult.error });
+        return;
+      }
+
+      // Only remove temporary local copy AFTER GitHub commit has succeeded
+      try {
+        if (fs.existsSync(srcResolved)) {
+          fs.unlinkSync(srcResolved);
+        }
+      } catch {
+        // Non-fatal cleanup error; permanent copy is already safely on GitHub Pages
+      }
+
+      res.json({
+        fileUrl: ghResult.publicUrl,
+        zone: 'public',
+        provider: 'github_pages',
+        storagePath: ghResult.storagePath,
+        fileName: path.basename(ghResult.storagePath),
+        sha256: ghResult.sha256,
+        sizeBytes: fileBuffer.length,
+        mimeType: canonicalMime,
+      });
+      return;
+    }
+
     const dstResolved = resolveConfinedPath(targetZone, filename);
-    if (!srcResolved || !dstResolved || !fs.existsSync(srcResolved)) {
-      res.status(404).json({ error: 'Không tìm thấy tệp nguồn trong hệ thống lưu trữ.' });
+    if (!dstResolved) {
+      res.status(400).json({ error: 'Đường dẫn tệp đích không hợp lệ.' });
       return;
     }
 
@@ -542,7 +651,7 @@ ${routes
       fs.renameSync(srcResolved, dstResolved);
     }
 
-    const newUrl = targetZone === 'public' ? `/uploads/public/${filename}` : `/api/files/private/${targetZone}/${filename}`;
+    const newUrl = `/api/files/private/${targetZone}/${filename}`;
     res.json({ fileUrl: newUrl, zone: targetZone, fileName: filename });
   });
 
@@ -703,6 +812,725 @@ ${routes
       totalFiles: manifest.length,
       files: manifest,
     });
+  });
+
+  // --- Hybrid Zero-Cost Storage Proxy Routes (100% memory-only, ZERO ./storage writes) ---
+
+  const FORBIDDEN_PUBLIC_SEGMENTS = new Set([
+    'internal',
+    'pending',
+    'private',
+    'archive',
+    'pii',
+    'submissions',
+    'community_submissions',
+    'staff',
+    'staff_accounts',
+    'staff_invites',
+    'backup',
+    'backups',
+    'logs',
+    'activity_logs',
+    'backup_logs',
+  ]);
+
+  const GITHUB_ALLOWED_STATIC_EXTS: Record<string, { mimes: string[]; maxBytes: number }> = {
+    '.jpg': { mimes: ['image/jpeg', 'image/pjpeg'], maxBytes: 5 * 1024 * 1024 },
+    '.jpeg': { mimes: ['image/jpeg', 'image/pjpeg'], maxBytes: 5 * 1024 * 1024 },
+    '.png': { mimes: ['image/png'], maxBytes: 5 * 1024 * 1024 },
+    '.webp': { mimes: ['image/webp'], maxBytes: 5 * 1024 * 1024 },
+    '.pdf': { mimes: ['application/pdf'], maxBytes: 5 * 1024 * 1024 },
+  };
+
+  const githubPublishMemory = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 5 * 1024 * 1024,
+      files: 1,
+    },
+  });
+
+  function isSafeGitHubPublicPath(rawPath: string): { ok: boolean; reason?: string } {
+    if (!rawPath || typeof rawPath !== 'string' || rawPath.length > 260) {
+      return { ok: false, reason: 'Đường dẫn đích trên GitHub không hợp lệ.' };
+    }
+    if (rawPath.startsWith('/') || rawPath.endsWith('/') || rawPath.includes('\\') || rawPath.includes('..') || rawPath.includes('//')) {
+      return { ok: false, reason: 'Đường dẫn đích chứa ký tự điều hướng không an toàn.' };
+    }
+    if (!/^[a-zA-Z0-9/_.-]+$/.test(rawPath)) {
+      return { ok: false, reason: 'Đường dẫn đích chỉ chấp nhận ký tự ASCII không dấu, số, _, -, . và /.' };
+    }
+    const segments = rawPath.split('/');
+    for (const seg of segments) {
+      if (!seg || seg === '.' || seg === '..' || seg.startsWith('.')) {
+        return { ok: false, reason: `Thành phần đường dẫn không hợp lệ: "${seg}".` };
+      }
+      if (FORBIDDEN_PUBLIC_SEGMENTS.has(seg.toLowerCase())) {
+        return { ok: false, reason: `Từ chối đường dẫn chứa vùng nội bộ/nhạy cảm ("${seg}") trên kho công khai.` };
+      }
+    }
+    return { ok: true };
+  }
+
+  function hasValidStaticMagicBytes(buf: Buffer, ext: string): boolean {
+    if (ext === '.jpg' || ext === '.jpeg') {
+      return hasJpegMagicBytes(buf);
+    }
+    if (ext === '.png') {
+      return (
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      );
+    }
+    if (ext === '.webp') {
+      return (
+        buf.length >= 12 &&
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    }
+    if (ext === '.pdf') {
+      return buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF';
+    }
+    return false;
+  }
+
+  function getGitHubPagesConfig(): {
+    ready: boolean;
+    missingConfig: string[];
+    token: string;
+    owner: string;
+    repo: string;
+    branch: string;
+    pagesBaseUrl: string;
+  } {
+    const token = (process.env['GITHUB_TOKEN'] || '').trim();
+    const owner = (process.env['GITHUB_OWNER'] || '').trim();
+    const repo = (process.env['GITHUB_REPO'] || '').trim();
+    const branch = (process.env['GITHUB_BRANCH'] || 'main').trim() || 'main';
+    const rawBaseUrl = (process.env['GITHUB_PAGES_BASE_URL'] || '').trim();
+
+    const missingConfig: string[] = [];
+    if (!token) missingConfig.push('GITHUB_TOKEN');
+    if (!owner) missingConfig.push('GITHUB_OWNER');
+    if (!repo) missingConfig.push('GITHUB_REPO');
+
+    const safeOwnerRepo = /^[a-zA-Z0-9._-]+$/;
+    const safeBranch = /^[a-zA-Z0-9._/-]+$/;
+    const validIdentifiers =
+      (!owner || safeOwnerRepo.test(owner)) &&
+      (!repo || safeOwnerRepo.test(repo)) &&
+      safeBranch.test(branch) &&
+      !branch.includes('..');
+
+    if (owner && !safeOwnerRepo.test(owner)) missingConfig.push('GITHUB_OWNER (invalid format)');
+    if (repo && !safeOwnerRepo.test(repo)) missingConfig.push('GITHUB_REPO (invalid format)');
+    if (!validIdentifiers && !safeBranch.test(branch)) missingConfig.push('GITHUB_BRANCH (invalid format)');
+
+    let pagesBaseUrl = '';
+    if (rawBaseUrl) {
+      try {
+        const parsed = new URL(rawBaseUrl);
+        if (parsed.protocol === 'https:' && !isBlockedHost(parsed.hostname)) {
+          pagesBaseUrl = rawBaseUrl.replace(/\/$/, '');
+        } else {
+          missingConfig.push('GITHUB_PAGES_BASE_URL (must be public https URL)');
+        }
+      } catch {
+        missingConfig.push('GITHUB_PAGES_BASE_URL (invalid URL)');
+      }
+    } else if (owner && repo && safeOwnerRepo.test(owner) && safeOwnerRepo.test(repo)) {
+      pagesBaseUrl =
+        repo.toLowerCase() === `${owner.toLowerCase()}.github.io`
+          ? `https://${owner}.github.io`
+          : `https://${owner}.github.io/${repo}`;
+    }
+
+    return {
+      ready: missingConfig.length === 0 && Boolean(pagesBaseUrl),
+      missingConfig,
+      token,
+      owner,
+      repo,
+      branch,
+      pagesBaseUrl,
+    };
+  }
+
+  function buildGitHubContentsUrl(owner: string, repo: string, targetPath: string): string {
+    const encodedPath = targetPath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
+  }
+
+  type GitHubCommitResult =
+    | {
+        ok: true;
+        storagePath: string;
+        commitSha: string;
+        blobSha: string;
+        publicUrl: string;
+        sizeBytes: number;
+        sha256: string;
+        mimeType: string;
+      }
+    | {
+        ok: false;
+        httpStatus: number;
+        error: string;
+      };
+
+  async function publishStaticBufferToGitHub(params: {
+    cfg: ReturnType<typeof getGitHubPagesConfig>;
+    targetPath: string;
+    buffer: Buffer;
+    mimeType: string;
+    expectedSha256?: string;
+    allowCollisionRename?: boolean;
+  }): Promise<GitHubCommitResult> {
+    const { cfg, buffer, mimeType, expectedSha256, allowCollisionRename } = params;
+    let targetPath = params.targetPath;
+
+    const actualSha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    if (expectedSha256 && expectedSha256 !== actualSha256) {
+      return {
+        ok: false,
+        httpStatus: 422,
+        error: 'Mã kiểm tra SHA-256 trên máy chủ không khớp với tệp gốc gửi từ trình duyệt.',
+      };
+    }
+
+    const ghHeaders = {
+      Authorization: `Bearer ${cfg.token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'DinhThanMyTho-HeritagePortal',
+    };
+
+    try {
+      let contentsUrl = buildGitHubContentsUrl(cfg.owner, cfg.repo, targetPath);
+      const existsResp = await fetch(`${contentsUrl}?ref=${encodeURIComponent(cfg.branch)}`, {
+        method: 'GET',
+        headers: ghHeaders,
+      });
+
+      if (existsResp.ok) {
+        if (!allowCollisionRename) {
+          return {
+            ok: false,
+            httpStatus: 409,
+            error: `Tệp "${targetPath}" đã tồn tại trên kho GitHub. Hệ thống từ chối ghi đè tệp hiện có.`,
+          };
+        }
+        const ext = path.extname(targetPath);
+        const dir = path.posix.dirname(targetPath);
+        const base = path.posix.basename(targetPath, ext);
+        targetPath = `${dir}/${base}_${Date.now()}_${crypto.randomUUID().slice(0, 6)}${ext}`;
+        contentsUrl = buildGitHubContentsUrl(cfg.owner, cfg.repo, targetPath);
+      } else if (existsResp.status !== 404) {
+        return {
+          ok: false,
+          httpStatus: 502,
+          error: `Không thể kiểm tra kho GitHub trước khi xuất bản (HTTP ${existsResp.status}). Vui lòng kiểm tra quyền GITHUB_TOKEN (Contents: Read & Write).`,
+        };
+      }
+
+      const commitMessage = `publish(public): ${path.basename(targetPath)} [sha256:${actualSha256.slice(0, 12)}]`;
+      const putResp = await fetch(contentsUrl, {
+        method: 'PUT',
+        headers: {
+          ...ghHeaders,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: commitMessage,
+          content: buffer.toString('base64'),
+          branch: cfg.branch,
+        }),
+      });
+
+      if (!putResp.ok) {
+        let ghMessage = '';
+        try {
+          const errBody = (await putResp.json()) as { message?: string };
+          ghMessage = String(errBody.message || '').slice(0, 180);
+        } catch {
+          // ignore non-JSON body
+        }
+        const acceptedPerms = putResp.headers.get('x-accepted-github-permissions') || '';
+        const lowerMsg = ghMessage.toLowerCase();
+        let detail = `GitHub API từ chối lưu tệp (HTTP ${putResp.status}${ghMessage ? ` · ${ghMessage}` : ''}).`;
+        if (putResp.status === 403 && lowerMsg.includes('resource not accessible')) {
+          detail =
+            `GITHUB_TOKEN thiếu quyền ghi nội dung vào kho ${cfg.owner}/${cfg.repo} (HTTP 403: ${ghMessage}). Vui lòng mở GitHub → Settings → Developer settings → Fine-grained tokens → chọn token đang dùng → Repository permissions → đổi "Contents" sang "Read and write" (đảm bảo Repository access có chọn "${cfg.repo}") rồi lưu lại.`;
+        } else if (putResp.status === 403 && acceptedPerms) {
+          detail = `${detail} Quyền GitHub yêu cầu: ${acceptedPerms}.`;
+        }
+        return { ok: false, httpStatus: 502, error: detail };
+      }
+
+      const putData = (await putResp.json()) as {
+        content?: { path?: string; sha?: string };
+        commit?: { sha?: string };
+      };
+      const committedPath = putData.content?.path || targetPath;
+      const publicUrl = `${cfg.pagesBaseUrl.replace(/\/$/, '')}/${committedPath}`;
+
+      return {
+        ok: true,
+        storagePath: committedPath,
+        commitSha: putData.commit?.sha || '',
+        blobSha: putData.content?.sha || '',
+        publicUrl,
+        sizeBytes: buffer.length,
+        sha256: actualSha256,
+        mimeType,
+      };
+    } catch {
+      return {
+        ok: false,
+        httpStatus: 502,
+        error: 'Không thể kết nối GitHub API để xuất bản tệp công khai. Đã dừng thao tác.',
+      };
+    }
+  }
+
+  function isAllowedGitHubVerifyUrl(parsed: URL, cfg: ReturnType<typeof getGitHubPagesConfig>): boolean {
+    if (parsed.protocol !== 'https:' || isBlockedHost(parsed.hostname)) return false;
+    const normalized = parsed.toString();
+    if (cfg.pagesBaseUrl && normalized.startsWith(`${cfg.pagesBaseUrl.replace(/\/$/, '')}/`)) {
+      return true;
+    }
+    if (cfg.owner && cfg.repo) {
+      const ghPagesPrefix =
+        cfg.repo.toLowerCase() === `${cfg.owner.toLowerCase()}.github.io`
+          ? `https://${cfg.owner.toLowerCase()}.github.io/`
+          : `https://${cfg.owner.toLowerCase()}.github.io/${cfg.repo.toLowerCase()}/`;
+      const lowerUrl = normalized.toLowerCase();
+      if (lowerUrl.startsWith(ghPagesPrefix)) return true;
+      const jsdelivrPrefix = `https://cdn.jsdelivr.net/gh/${cfg.owner.toLowerCase()}/${cfg.repo.toLowerCase()}@`;
+      if (lowerUrl.startsWith(jsdelivrPrefix)) return true;
+    }
+    return false;
+  }
+
+  app.get('/api/storage/github/status', requireStaffAuth, async (req: StaffAuthRequest, res: Response) => {
+    if (!['super_admin', 'management_board'].includes(req.staffRole || '')) {
+      res.status(403).json({ error: 'Chỉ Quản trị viên cao nhất hoặc Ban Quản lý mới được phép kiểm tra cấu hình GitHub Pages.' });
+      return;
+    }
+    const cfg = getGitHubPagesConfig();
+    const nowIso = new Date().toISOString();
+    if (!cfg.ready) {
+      res.json({
+        ready: false,
+        label: 'GitHub Pages (Hiển thị công khai)',
+        detail: `Chưa cấu hình đầy đủ Secrets máy chủ cho GitHub Pages (thiếu: ${cfg.missingConfig.join(', ')}). Chưa thể xuất bản công khai.`,
+        missingConfig: cfg.missingConfig,
+        owner: cfg.owner || undefined,
+        repo: cfg.repo || undefined,
+        branch: cfg.branch,
+        pagesBaseUrl: cfg.pagesBaseUrl || undefined,
+        checkedAtIso: nowIso,
+      });
+      return;
+    }
+
+    // Strictly read-only live verification against GitHub API (never writes, never returns token)
+    const ghHeaders = {
+      Authorization: `Bearer ${cfg.token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'DinhThanMyTho-HeritagePortal',
+    };
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const repoUrl = `https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`;
+      const branchUrl = `${repoUrl}/branches/${encodeURIComponent(cfg.branch)}`;
+
+      const [repoResp, branchResp] = await Promise.all([
+        fetch(repoUrl, { method: 'GET', headers: ghHeaders, signal: controller.signal }),
+        fetch(branchUrl, { method: 'GET', headers: ghHeaders, signal: controller.signal }),
+      ]);
+      clearTimeout(timer);
+
+      if (repoResp.status === 401) {
+        res.json({
+          ready: false,
+          label: 'GitHub Pages (Hiển thị công khai)',
+          detail: 'GITHUB_TOKEN không hợp lệ hoặc đã bị thu hồi (GitHub API HTTP 401). Vui lòng cập nhật token mới trong Settings → Secrets.',
+          missingConfig: ['GITHUB_TOKEN (invalid/revoked)'],
+          owner: cfg.owner,
+          repo: cfg.repo,
+          branch: cfg.branch,
+          pagesBaseUrl: cfg.pagesBaseUrl,
+          checkedAtIso: nowIso,
+        });
+        return;
+      }
+
+      if (repoResp.status === 403 || repoResp.status === 404) {
+        res.json({
+          ready: false,
+          label: 'GitHub Pages (Hiển thị công khai)',
+          detail: `Token không truy cập được kho ${cfg.owner}/${cfg.repo} (HTTP ${repoResp.status}). Vui lòng kiểm tra tên repo và quyền Fine-grained PAT.`,
+          missingConfig: [`${cfg.owner}/${cfg.repo} (HTTP ${repoResp.status})`],
+          owner: cfg.owner,
+          repo: cfg.repo,
+          branch: cfg.branch,
+          pagesBaseUrl: cfg.pagesBaseUrl,
+          checkedAtIso: nowIso,
+        });
+        return;
+      }
+
+      if (!repoResp.ok) {
+        res.json({
+          ready: false,
+          label: 'GitHub Pages (Hiển thị công khai)',
+          detail: `Không thể xác minh kho GitHub qua API (HTTP ${repoResp.status}).`,
+          owner: cfg.owner,
+          repo: cfg.repo,
+          branch: cfg.branch,
+          pagesBaseUrl: cfg.pagesBaseUrl,
+          checkedAtIso: nowIso,
+        });
+        return;
+      }
+
+      const repoData = (await repoResp.json()) as {
+        private?: boolean;
+        has_pages?: boolean;
+        archived?: boolean;
+        default_branch?: string;
+        permissions?: { push?: boolean; admin?: boolean };
+      };
+
+      const issues: string[] = [];
+      if (repoData.private) issues.push('kho đang ở chế độ private (GitHub Pages miễn phí cần public)');
+      if (repoData.archived) issues.push('kho đang bị khóa lưu trữ (archived)');
+      if (!repoData.has_pages) issues.push('GitHub Pages chưa được bật trên kho');
+      if (!branchResp.ok) issues.push(`nhánh "${cfg.branch}" không tồn tại (HTTP ${branchResp.status})`);
+      if (repoData.permissions && repoData.permissions.push === false) {
+        issues.push('token chưa có quyền ghi Contents (Read and write)');
+      }
+
+      const isReady = issues.length === 0;
+      const permNote = repoData.permissions?.push
+        ? 'tài khoản kho có quyền push (cần đảm bảo PAT bật Contents: Read and write)'
+        : repoData.permissions?.push === false
+          ? 'chỉ có quyền đọc'
+          : 'không xác định rõ quyền ghi qua metadata';
+
+      res.json({
+        ready: isReady,
+        label: 'GitHub Pages (Hiển thị công khai)',
+        detail: isReady
+          ? `Sẵn sàng: ${cfg.owner}/${cfg.repo} (public, nhánh ${cfg.branch}, Pages đã bật, ${permNote}, URL gốc: ${cfg.pagesBaseUrl}).`
+          : `Chưa sẵn sàng cho ${cfg.owner}/${cfg.repo}: ${issues.join('; ')}.`,
+        missingConfig: isReady ? [] : issues,
+        owner: cfg.owner,
+        repo: cfg.repo,
+        branch: cfg.branch,
+        pagesBaseUrl: cfg.pagesBaseUrl,
+        checkedAtIso: nowIso,
+      });
+    } catch {
+      res.json({
+        ready: false,
+        label: 'GitHub Pages (Hiển thị công khai)',
+        detail: 'Lỗi mạng hoặc quá thời gian khi xác minh GitHub API (chỉ đọc).',
+        owner: cfg.owner,
+        repo: cfg.repo,
+        branch: cfg.branch,
+        pagesBaseUrl: cfg.pagesBaseUrl,
+        checkedAtIso: nowIso,
+      });
+    }
+  });
+
+  app.get('/api/storage/status', requireStaffAuth, (req: StaffAuthRequest, res: Response) => {
+    const cfg = getGitHubPagesConfig();
+    res.json({
+      mode: 'hybrid_zero_cost',
+      githubPages: {
+        ready: cfg.ready,
+        missingConfig: cfg.missingConfig,
+        branch: cfg.branch,
+        pagesBaseUrl: cfg.pagesBaseUrl || undefined,
+      },
+      googleDrive: {
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        tokenLocation: 'client_memory_only',
+        detail: 'Phiên Google Drive được xác thực trực tiếp trên trình duyệt và chỉ giữ trong RAM.',
+      },
+      youtubeEmbed: {
+        ready: true,
+        detail: 'Nhúng video qua youtube-nocookie.com/embed/.',
+      },
+      checkedAtIso: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/storage/github/publish', requireStaffAuth, (req: StaffAuthRequest, res: Response) => {
+    if (!['super_admin', 'management_board'].includes(req.staffRole || '')) {
+      res.status(403).json({ ok: false, error: 'Chỉ Quản trị viên cao nhất hoặc Ban Quản lý mới có quyền xuất bản tệp lên GitHub Pages.' });
+      return;
+    }
+
+    const cfg = getGitHubPagesConfig();
+    if (!cfg.ready) {
+      res.status(503).json({
+        ok: false,
+        error: `GitHub Pages chưa được cấu hình trên máy chủ (thiếu: ${cfg.missingConfig.join(', ')}). Đã dừng xuất bản.`,
+        missingConfig: cfg.missingConfig,
+      });
+      return;
+    }
+
+    githubPublishMemory.single('file')(req, res, async (multerErr: unknown) => {
+      if (multerErr) {
+        const msg =
+          multerErr instanceof multer.MulterError && multerErr.code === 'LIMIT_FILE_SIZE'
+            ? 'Dung lượng tệp vượt quá giới hạn 5 MB cho kho hiển thị công khai GitHub Pages.'
+            : 'Không thể đọc tệp tải lên trên bộ nhớ máy chủ.';
+        res.status(400).json({ ok: false, error: msg });
+        return;
+      }
+
+      const file = req.file;
+      if (!file || !file.buffer || file.size <= 0) {
+        res.status(400).json({ ok: false, error: 'Không tìm thấy nội dung tệp cần xuất bản.' });
+        return;
+      }
+
+      // Independent server-side Hybrid Zero-Cost publish gates
+      const visibility = String(req.body?.visibility || '').trim();
+      const assetRole = String(req.body?.assetRole || '').trim();
+      const isApprovedForPublish = String(req.body?.isApprovedForPublish || '').trim() === 'true';
+      const targetPath = String(req.body?.targetPath || '').trim();
+      const expectedSha256 = String(req.body?.expectedSha256 || '').trim().toLowerCase();
+
+      if (visibility !== 'public') {
+        res.status(403).json({
+          ok: false,
+          error: `Từ chối xuất bản lên GitHub công khai: visibility phải là "public" (nhận được "${visibility || 'trống'}").`,
+        });
+        return;
+      }
+      if (!isApprovedForPublish) {
+        res.status(403).json({
+          ok: false,
+          error: 'Từ chối xuất bản lên GitHub công khai: bản ghi chưa được phê duyệt xuất bản.',
+        });
+        return;
+      }
+      if (assetRole !== 'public_display' && assetRole !== 'thumbnail') {
+        res.status(403).json({
+          ok: false,
+          error: `Từ chối đưa vai trò "${assetRole || 'trống'}" lên GitHub công khai. Bản gốc/nội bộ/sao lưu chỉ lưu trên Google Drive.`,
+        });
+        return;
+      }
+
+      const pathCheck = isSafeGitHubPublicPath(targetPath);
+      if (!pathCheck.ok) {
+        res.status(400).json({ ok: false, error: pathCheck.reason });
+        return;
+      }
+
+      const ext = path.extname(targetPath).toLowerCase();
+      const rule = GITHUB_ALLOWED_STATIC_EXTS[ext];
+      if (!rule) {
+        res.status(400).json({
+          ok: false,
+          error: 'Định dạng không được phép xuất bản lên GitHub Pages (chỉ hỗ trợ .jpg, .jpeg, .png, .webp, .pdf).',
+        });
+        return;
+      }
+      const mime = (file.mimetype || '').toLowerCase();
+      if (!rule.mimes.includes(mime)) {
+        res.status(400).json({
+          ok: false,
+          error: `MIME type không khớp phần mở rộng ${ext} (nhận được "${mime || 'trống'}").`,
+        });
+        return;
+      }
+      if (file.size > rule.maxBytes) {
+        res.status(400).json({ ok: false, error: 'Dung lượng tệp vượt quá giới hạn cho phép.' });
+        return;
+      }
+      if (!hasValidStaticMagicBytes(file.buffer, ext)) {
+        res.status(400).json({
+          ok: false,
+          error: `Chữ ký nhị phân (magic bytes) không khớp định dạng ${ext}. Đã từ chối xuất bản.`,
+        });
+        return;
+      }
+
+      const ghResult = await publishStaticBufferToGitHub({
+        cfg,
+        targetPath,
+        buffer: file.buffer,
+        mimeType: mime,
+        expectedSha256,
+        allowCollisionRename: false,
+      });
+      if (!ghResult.ok) {
+        res.status(ghResult.httpStatus).json({ ok: false, error: ghResult.error });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        storagePath: ghResult.storagePath,
+        commitSha: ghResult.commitSha,
+        blobSha: ghResult.blobSha,
+        publicUrl: ghResult.publicUrl,
+        sizeBytes: ghResult.sizeBytes,
+        sha256: ghResult.sha256,
+        mimeType: ghResult.mimeType,
+      });
+    });
+  });
+
+  app.post('/api/storage/github/verify', requireStaffAuth, async (req: StaffAuthRequest, res: Response) => {
+    if (!['super_admin', 'management_board'].includes(req.staffRole || '')) {
+      res.status(403).json({ ok: false, error: 'Bạn không có quyền xác minh URL GitHub Pages.' });
+      return;
+    }
+    const cfg = getGitHubPagesConfig();
+    if (!cfg.ready) {
+      res.status(503).json({
+        ok: false,
+        detail: `Chưa cấu hình đầy đủ GitHub Pages Secrets (thiếu: ${cfg.missingConfig.join(', ')}).`,
+      });
+      return;
+    }
+
+    const rawUrl = String(req.body?.publicUrl || '').trim();
+    const expectedSha256 = String(req.body?.expectedSha256 || '').trim().toLowerCase();
+    const expectedSizeBytes = Number(req.body?.expectedSizeBytes || 0);
+    const expectedMimeType = String(req.body?.expectedMimeType || '').trim().toLowerCase();
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ ok: false, detail: 'URL công khai GitHub Pages không hợp lệ.' });
+      return;
+    }
+
+    if (!isAllowedGitHubVerifyUrl(parsed, cfg)) {
+      res.status(400).json({
+        ok: false,
+        detail: 'URL không thuộc tên miền GitHub Pages hoặc jsDelivr của kho lưu trữ đã cấu hình.',
+      });
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const resp = await fetch(parsed.toString(), {
+        method: 'GET',
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+      clearTimeout(timer);
+
+      if (!resp.ok) {
+        res.status(422).json({
+          ok: false,
+          httpStatus: resp.status,
+          detail: `URL GitHub Pages chưa sẵn sàng hoặc không truy cập được (HTTP ${resp.status}). Lưu ý: GitHub Pages có thể cần 30–90 giây để triển khai tệp mới.`,
+        });
+        return;
+      }
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        res.status(422).json({
+          ok: false,
+          httpStatus: resp.status,
+          contentType,
+          detail: 'Máy chủ trả về HTML thay vì tệp tĩnh (tệp chưa xuất bản lên GitHub Pages).',
+        });
+        return;
+      }
+
+      if (expectedMimeType === 'image/jpeg' && !contentType.startsWith('image/jpeg') && !contentType.startsWith('image/jpg')) {
+        res.status(422).json({
+          ok: false,
+          httpStatus: resp.status,
+          contentType,
+          detail: `Content-Type không phải image/jpeg (nhận được "${contentType || 'trống'}").`,
+        });
+        return;
+      }
+
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
+        res.status(422).json({
+          ok: false,
+          sizeBytes: buf.length,
+          detail: `Dung lượng đọc lại không hợp lệ (${buf.length} byte).`,
+        });
+        return;
+      }
+
+      const ext = path.extname(parsed.pathname).toLowerCase();
+      if (GITHUB_ALLOWED_STATIC_EXTS[ext] && !hasValidStaticMagicBytes(buf, ext)) {
+        res.status(422).json({
+          ok: false,
+          detail: `Magic bytes đọc lại từ GitHub Pages không khớp định dạng ${ext}.`,
+        });
+        return;
+      }
+
+      const actualSha256 = crypto.createHash('sha256').update(buf).digest('hex');
+      const sha256Match = !expectedSha256 || actualSha256 === expectedSha256;
+      const sizeMatch = expectedSizeBytes <= 0 || buf.length === expectedSizeBytes;
+
+      if (!sha256Match || !sizeMatch) {
+        res.status(422).json({
+          ok: false,
+          httpStatus: resp.status,
+          contentType,
+          sizeBytes: buf.length,
+          sha256Match,
+          detail: !sha256Match
+            ? 'SHA-256 đọc lại từ GitHub Pages không khớp tệp gốc.'
+            : `Dung lượng đọc lại (${buf.length} byte) không khớp tệp gốc (${expectedSizeBytes} byte).`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        httpStatus: resp.status,
+        contentType,
+        sizeBytes: buf.length,
+        sha256Match: true,
+        detail: `Xác minh thành công trên GitHub Pages (HTTP ${resp.status}, ${buf.length.toLocaleString('vi-VN')} byte, SHA-256 khớp).`,
+      });
+    } catch {
+      res.status(502).json({
+        ok: false,
+        detail: 'Không thể kết nối GitHub Pages để xác minh toàn vẹn tệp.',
+      });
+    }
   });
 
   // --- Phase 2.1A: Missing Images Recovery Verification Endpoints (NO disk writes) ---
