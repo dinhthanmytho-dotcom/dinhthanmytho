@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Calendar, Newspaper, Search, User } from 'lucide-react';
-import type { Article, ArticleType } from '../../types.ts';
-import { ARTICLE_TYPE_LABELS } from '../../types.ts';
+import { ArrowLeft, Calendar, CalendarDays, Images, MapPin, Newspaper, Play, Search, User } from 'lucide-react';
+import type { Article, ArticleType, FestivalEvent, MediaItem } from '../../types.ts';
+import { ARTICLE_TYPE_LABELS, MEDIA_CATEGORY_LABELS } from '../../types.ts';
 import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
 import { richTextToPlainText } from '../../lib/richText.ts';
+import { findRelatedEventForArticle, findRelatedMediaForArticle } from '../../lib/eventLinks.ts';
 import { PageBanner } from '../../components/PageBanner.tsx';
 import { ResilientImage } from '../../components/HeritageMotifs.tsx';
 import { RichTextContent } from '../../components/RichTextContent.tsx';
@@ -16,15 +17,23 @@ const PAGE_SIZE = 9;
 
 export function NewsPage({
   articles,
+  festivals = [],
+  mediaItems = [],
   loading,
   initialSelectedId,
   onClearInitialSelected,
+  onSelectEvent,
+  onSelectMedia,
   onNavigate,
 }: {
   articles: Article[];
+  festivals?: FestivalEvent[];
+  mediaItems?: MediaItem[];
   loading?: boolean;
   initialSelectedId?: string | null;
   onClearInitialSelected?: () => void;
+  onSelectEvent?: (eventId: string) => void;
+  onSelectMedia?: (item: MediaItem, list?: MediaItem[]) => void;
   onNavigate: (path: string) => void;
 }) {
   const [typeFilter, setTypeFilter] = useState<'all' | ArticleType>('all');
@@ -56,6 +65,16 @@ export function NewsPage({
 
   const featuredLead = safePage === 1 && !search.trim() && typeFilter === 'all' ? pagedArticles[0] || null : null;
   const gridArticles = featuredLead ? pagedArticles.slice(1) : pagedArticles;
+
+  const relatedEvent = useMemo(() => {
+    if (!selectedArticle) return null;
+    return findRelatedEventForArticle(selectedArticle, festivals);
+  }, [selectedArticle, festivals]);
+
+  const relatedMedia = useMemo(() => {
+    if (!selectedArticle) return [];
+    return findRelatedMediaForArticle(selectedArticle, relatedEvent, mediaItems);
+  }, [selectedArticle, relatedEvent, mediaItems]);
 
   const relatedArticles = useMemo(() => {
     if (!selectedArticle) return [];
@@ -130,6 +149,106 @@ export function NewsPage({
             <div className="text-[15px] sm:text-base text-[#2B1F19] leading-[1.85]">
               <RichTextContent content={selectedArticle.content} />
             </div>
+
+            {relatedEvent && (
+              <div className="bg-[#F8F3EA] border border-[#DFD3BF] border-l-4 border-l-[#B88A3B] rounded-sm p-5 sm:p-6">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B88A3B] mb-2">
+                  Lễ hội / Sự kiện liên quan
+                </p>
+                <div className="flex flex-col sm:flex-row gap-4 items-start">
+                  {relatedEvent.coverImageUrl && (
+                    <div className="w-full sm:w-40 h-28 bg-[#FFFFFF] border border-[#DFD3BF] rounded-sm p-1.5 flex items-center justify-center shrink-0">
+                      <ResilientImage
+                        src={relatedEvent.coverImageUrl}
+                        alt={relatedEvent.title}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <h2 className="font-serif-heritage text-xl sm:text-2xl font-semibold text-[#5E1B16] leading-snug">
+                      {relatedEvent.title}
+                    </h2>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#624E42]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CalendarDays className="w-3.5 h-3.5 text-[#B88A3B]" />
+                        <span>
+                          {relatedEvent.eventDate}
+                          {relatedEvent.lunarDate ? ` (${relatedEvent.lunarDate})` : ''}
+                        </span>
+                      </span>
+                      {relatedEvent.location && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#B88A3B]" />
+                          <span>{relatedEvent.location}</span>
+                        </span>
+                      )}
+                    </div>
+                    {relatedEvent.id && onSelectEvent && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectEvent(relatedEvent.id!)}
+                        className="inline-flex items-center gap-1.5 mt-1 px-4 py-2 rounded-sm bg-[#5E1B16] hover:bg-[#7A281E] text-[#FFFFFF] text-xs font-semibold transition-colors"
+                      >
+                        <span>Xem thông tin &amp; chương trình lễ hội →</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {relatedMedia.length > 0 && (
+              <div className="pt-6 border-t border-[#DFD3BF] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Images className="w-5 h-5 text-[#B88A3B]" />
+                    <h2 className="font-serif-heritage text-2xl font-semibold text-[#5E1B16]">
+                      Hình ảnh &amp; video lễ hội liên quan ({relatedMedia.length})
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/thu-vien')}
+                    className="text-xs font-medium text-[#7A281E] hover:underline"
+                  >
+                    Xem toàn bộ thư viện →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                  {relatedMedia.slice(0, 9).map((m) => (
+                    <button
+                      key={m.id || m.mediaCode}
+                      type="button"
+                      onClick={() => onSelectMedia?.(m, relatedMedia)}
+                      className="text-left bg-[#F8F3EA] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm overflow-hidden transition-colors"
+                    >
+                      <div className="relative p-2 bg-[#FFFFFF] flex items-center justify-center h-36 sm:h-40 border-b border-[#DFD3BF]">
+                        <ResilientImage
+                          src={m.thumbnailUrl || m.fileUrl}
+                          alt={m.title}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                        {m.mediaKind === 'video' && (
+                          <span className="absolute bottom-2 right-2 w-7 h-7 rounded-sm bg-[#5E1B16]/90 text-[#FFFFFF] flex items-center justify-center">
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-2.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#B88A3B]">
+                          {MEDIA_CATEGORY_LABELS[m.category]}
+                        </p>
+                        <p className="mt-0.5 text-xs font-medium text-[#5E1B16] line-clamp-2">
+                          {m.title}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <InteractionBar
               targetType="article"
@@ -278,6 +397,20 @@ export function NewsPage({
                       {featuredLead.publishedDate && (
                         <p className="mt-2 text-xs text-[#624E42]">{featuredLead.publishedDate}</p>
                       )}
+                      {(() => {
+                        const leadEv = findRelatedEventForArticle(featuredLead, festivals);
+                        if (!leadEv) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => leadEv.id && onSelectEvent?.(leadEv.id)}
+                            className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[#7A281E] hover:underline"
+                          >
+                            <CalendarDays className="w-3.5 h-3.5 text-[#B88A3B]" />
+                            <span>Lễ hội: {leadEv.title}</span>
+                          </button>
+                        );
+                      })()}
                       <p className="mt-4 text-sm sm:text-[15px] text-[#2B1F19]/85 line-clamp-4 leading-relaxed">
                         {featuredLead.summary || richTextToPlainText(featuredLead.content)}
                       </p>
@@ -323,6 +456,16 @@ export function NewsPage({
                           <h3 className="mt-1.5 font-serif-heritage text-xl font-semibold text-[#5E1B16] leading-snug line-clamp-2">
                             {art.title}
                           </h3>
+                          {(() => {
+                            const cardEv = findRelatedEventForArticle(art, festivals);
+                            if (!cardEv) return null;
+                            return (
+                              <p className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-[#7A281E]">
+                                <CalendarDays className="w-3 h-3 text-[#B88A3B] shrink-0" />
+                                <span className="truncate">{cardEv.title}</span>
+                              </p>
+                            );
+                          })()}
                           <p className="mt-2 text-sm text-[#624E42] line-clamp-3 leading-relaxed">
                             {art.summary || richTextToPlainText(art.content)}
                           </p>

@@ -13,7 +13,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { Article, ArticleType, Category, ContentStatus, StaffAccount } from '../../types.ts';
+import type { Article, ArticleType, Category, ContentStatus, FestivalEvent, StaffAccount } from '../../types.ts';
 import { ARTICLE_TYPE_LABELS, CONTENT_STATUS_LABELS } from '../../types.ts';
 import {
   deleteDocumentById,
@@ -39,6 +39,7 @@ export function ArticlesManager({
 }) {
   const [articles, setArticles] = useState<Article[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [festivals, setFestivals] = useState<FestivalEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -59,12 +60,14 @@ export function ArticlesManager({
     setLoading(true);
     setErrorMsg('');
     try {
-      const [arts, cats] = await Promise.all([
+      const [arts, cats, fests] = await Promise.all([
         fetchAllStaffCollection<Article>('articles', 150),
         fetchAllStaffCollection<Category>('categories', 100),
+        fetchAllStaffCollection<FestivalEvent>('festivals_events', 100).catch(() => []),
       ]);
       setArticles(arts);
       setCategories(cats.filter((c) => c.group === 'article'));
+      setFestivals(fests.sort((a, b) => (b.year || 0) - (a.year || 0)));
     } catch (err) {
       setErrorMsg(toVietnameseError(err, 'Không thể tải danh sách bài viết.'));
     } finally {
@@ -101,6 +104,8 @@ export function ArticlesManager({
       coverImageUrl: '',
       categoryId: '',
       categoryName: '',
+      eventId: '',
+      eventName: '',
       articleType: mode === 'news' ? 'thong_bao' : 'tin_tuc',
       source: 'Ban Quản lý Đình Thần Mỹ Thọ',
       publishedDate: new Date().toISOString().split('T')[0],
@@ -145,6 +150,7 @@ export function ArticlesManager({
       const isNew = !editing.id;
       const docId = editing.id || generateDocId('art');
       const selectedCat = categories.find((c) => c.id === editing.categoryId);
+      const selectedEvent = festivals.find((f) => f.id === editing.eventId);
 
       const payload: Record<string, unknown> = {
         title: editing.title.trim(),
@@ -154,6 +160,8 @@ export function ArticlesManager({
         coverImageUrl: (editing.coverImageUrl || '').trim(),
         categoryId: editing.categoryId || '',
         categoryName: selectedCat?.name || editing.categoryName || '',
+        eventId: editing.eventId || '',
+        eventName: selectedEvent?.title || editing.eventName || '',
         articleType: editing.articleType || 'tin_tuc',
         source: (editing.source || '').trim(),
         publishedDate: editing.publishedDate || new Date().toISOString().split('T')[0],
@@ -362,6 +370,31 @@ export function ArticlesManager({
                   className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#493326] mb-1">
+                Liên kết Lễ hội / Sự kiện <span className="font-normal text-[#493326]/70">(tự động hiển thị thông tin lễ hội và hình ảnh liên quan dưới bài viết)</span>
+              </label>
+              <select
+                value={editing.eventId || ''}
+                onChange={(e) => {
+                  const ev = festivals.find((f) => f.id === e.target.value);
+                  setEditing({
+                    ...editing,
+                    eventId: e.target.value,
+                    eventName: ev?.title || '',
+                  });
+                }}
+                className="w-full px-3 py-2 rounded border border-[#D7B875] bg-[#FBF8F0] text-sm"
+              >
+                <option value="">-- Không liên kết lễ hội cụ thể --</option>
+                {festivals.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.title} ({f.year})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -582,6 +615,12 @@ export function ArticlesManager({
                       <>
                         <span aria-hidden="true">·</span>
                         <span>{formatDateOnlyVi(art.publishedDate)}</span>
+                      </>
+                    )}
+                    {art.eventName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#A77B38] font-medium">Lễ hội: {art.eventName}</span>
                       </>
                     )}
                   </div>

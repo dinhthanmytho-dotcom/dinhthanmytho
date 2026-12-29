@@ -4,6 +4,7 @@ import type { Article, FestivalEvent, MediaItem } from '../../types.ts';
 import { ARTICLE_TYPE_LABELS } from '../../types.ts';
 import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
 import { richTextToPlainText } from '../../lib/richText.ts';
+import { findRelatedArticlesForEvent, findRelatedMediaForEvent } from '../../lib/eventLinks.ts';
 import { PageBanner } from '../../components/PageBanner.tsx';
 import { ResilientImage } from '../../components/HeritageMotifs.tsx';
 import { RichTextContent } from '../../components/RichTextContent.tsx';
@@ -74,22 +75,12 @@ export function FestivalsPage({
 
   const relatedMedia = useMemo(() => {
     if (!selectedEvent) return [];
-    return mediaItems.filter(
-      (m) =>
-        (selectedEvent.id && m.eventId === selectedEvent.id) ||
-        (m.eventName && m.eventName.toLowerCase() === selectedEvent.title.toLowerCase()) ||
-        (m.category === 'le_hoi' && m.capturedYear === selectedEvent.year)
-    );
+    return findRelatedMediaForEvent(selectedEvent, mediaItems);
   }, [selectedEvent, mediaItems]);
 
   const relatedArticles = useMemo(() => {
     if (!selectedEvent) return [];
-    const titleLower = selectedEvent.title.toLowerCase();
-    return articles.filter(
-      (a) =>
-        a.articleType === 'le_hoi' ||
-        a.title.toLowerCase().includes(titleLower)
-    ).slice(0, 4);
+    return findRelatedArticlesForEvent(selectedEvent, articles);
   }, [selectedEvent, articles]);
 
   if (selectedEvent) {

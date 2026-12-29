@@ -132,6 +132,8 @@ export interface Article {
   coverImageUrl?: string;
   categoryId?: string;
   categoryName?: string;
+  eventId?: string;
+  eventName?: string;
   articleType: ArticleType;
   authorUid: string;
   authorName: string;

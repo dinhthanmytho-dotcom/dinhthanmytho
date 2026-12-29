@@ -182,7 +182,7 @@ service cloud.firestore {
       return data.keys().hasAll(['title', 'slug', 'content', 'articleType', 'authorUid', 'authorName', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'title', 'slug', 'summary', 'content', 'coverImageUrl',
-          'categoryId', 'categoryName', 'articleType', 'authorUid', 'authorName',
+          'categoryId', 'categoryName', 'eventId', 'eventName', 'articleType', 'authorUid', 'authorName',
           'source', 'publishedDate', 'status', 'keywords', 'seoDescription',
           'createdAt', 'updatedAt'
         ]) &&
@@ -193,6 +193,8 @@ service cloud.firestore {
         isOptStr(data, 'coverImageUrl', 600) &&
         isOptStr(data, 'categoryId', 128) &&
         isOptStr(data, 'categoryName', 120) &&
+        isOptStr(data, 'eventId', 128) &&
+        isOptStr(data, 'eventName', 220) &&
         data.articleType in ['tin_tuc', 'hoat_dong_bql', 'hoat_dong_cong_dong', 'tu_bo', 'le_hoi', 'thong_bao', 'van_hoa'] &&
         isReqStr(data, 'authorUid', 1, 128) &&
         isReqStr(data, 'authorName', 1, 120) &&
@@ -597,12 +599,12 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (isManagementOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'slug', 'summary', 'content', 'coverImageUrl', 'categoryId', 'categoryName',
-            'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
+            'eventId', 'eventName', 'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
           ])) ||
           (canManageArticles() && existing().status != 'archived' && incoming().status in ['draft', 'pending_review'] &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'slug', 'summary', 'content', 'coverImageUrl', 'categoryId', 'categoryName',
-              'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
+              'eventId', 'eventName', 'articleType', 'source', 'publishedDate', 'status', 'keywords', 'seoDescription', 'updatedAt'
             ]))
         );
       allow delete: if isValidId(articleId) && (isSuperAdmin() || (isManagementOrAdmin() && existing().status != 'published'));

@@ -439,9 +439,16 @@ function AppShell() {
         return (
           <NewsPage
             articles={articles}
+            festivals={festivals}
+            mediaItems={mediaItems}
             loading={publicLoading}
             initialSelectedId={selectedArticleId}
             onClearInitialSelected={() => setSelectedArticleId(null)}
+            onSelectEvent={(id) => {
+              setSelectedEventId(id);
+              navigate('/le-hoi');
+            }}
+            onSelectMedia={openMedia}
             onNavigate={navigate}
           />
         );
@@ -554,6 +561,11 @@ function AppShell() {
               ? () => setLightboxIndex((idx) => (idx + 1) % lightboxList.length)
               : undefined
           }
+          onSelectEvent={(id) => {
+            closeMedia();
+            setSelectedEventId(id);
+            navigate('/le-hoi');
+          }}
         />
       )}
       </div>

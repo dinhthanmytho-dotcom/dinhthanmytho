@@ -43,6 +43,7 @@ export function MediaLightboxModal({
   onNext,
   currentIndex,
   totalCount,
+  onSelectEvent,
 }: {
   item: MediaItem;
   onClose: () => void;
@@ -50,6 +51,7 @@ export function MediaLightboxModal({
   onNext?: () => void;
   currentIndex?: number;
   totalCount?: number;
+  onSelectEvent?: (eventId: string) => void;
 }) {
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
   const [loadingUrl, setLoadingUrl] = useState(true);
@@ -317,7 +319,19 @@ export function MediaLightboxModal({
               {item.eventName && (
                 <div className="py-2.5 flex justify-between gap-3">
                   <dt className="text-[#624E42]">Sự kiện liên quan</dt>
-                  <dd className="text-right text-[#5E1B16] font-medium">{item.eventName}</dd>
+                  <dd className="text-right font-medium">
+                    {item.eventId && onSelectEvent ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectEvent(item.eventId!)}
+                        className="text-[#7A281E] hover:text-[#5E1B16] underline"
+                      >
+                        {item.eventName}
+                      </button>
+                    ) : (
+                      <span className="text-[#5E1B16]">{item.eventName}</span>
+                    )}
+                  </dd>
                 </div>
               )}
             </dl>

@@ -105,6 +105,8 @@
         "coverImageUrl": { "type": "string", "maxLength": 600 },
         "categoryId": { "type": "string", "maxLength": 128 },
         "categoryName": { "type": "string", "maxLength": 120 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "eventName": { "type": "string", "maxLength": 220 },
         "articleType": { "type": "string", "enum": ["tin_tuc", "hoat_dong_bql", "hoat_dong_cong_dong", "tu_bo", "le_hoi", "thong_bao", "van_hoa"] },
         "authorUid": { "type": "string", "maxLength": 128 },
         "authorName": { "type": "string", "maxLength": 120 },
