@@ -353,3 +353,44 @@ test('Case 8: get, list, create, and delete rules for festivals_events remain un
   assert.match(festivalsBlock, /allow delete:\s*if isValidId\(eventId\) && isManagementOrAdmin\(\);/);
 });
 
+const publicLikesBlock = extractMatchBlock(rulesText, 'public_likes');
+const publicCommentsBlock = extractMatchBlock(rulesText, 'public_comments');
+
+test('public_likes enforces deterministic ID, no updates, admin-only delete, and strict schema', () => {
+  assert.match(publicLikesBlock, /allow get:\s*if isValidId\(likeId\);/);
+  assert.match(publicLikesBlock, /allow list:\s*if resource\.data\.targetType in \['article', 'media', 'festival', 'sac_phong'\];/);
+  assert.match(
+    publicLikesBlock,
+    /allow create:\s*if isValidId\(likeId\) && isValidPublicLike\(incoming\(\)\) &&[\s\S]*?likeId == incoming\(\)\.targetType \+ '_' \+ incoming\(\)\.targetId \+ '_' \+ incoming\(\)\.visitorId &&[\s\S]*?incoming\(\)\.createdAt == request\.time;/,
+  );
+  assert.match(publicLikesBlock, /allow update:\s*if false;/);
+  assert.match(publicLikesBlock, /allow delete:\s*if isValidId\(likeId\) && isManagementOrAdmin\(\);/);
+  assert.match(
+    rulesText,
+    /function isValidPublicLike\(data\)[\s\S]*?hasOnly\(\['targetType', 'targetId', 'visitorId', 'displayName', 'createdAt'\]\)/,
+  );
+});
+
+test('public_comments enforces published-only guest create, PII-free schema, and admin-only moderation', () => {
+  assert.match(publicCommentsBlock, /allow get:\s*if isValidId\(commentId\) && \(existing\(\)\.status == 'published' \|\| isActiveStaff\(\)\);/);
+  assert.match(publicCommentsBlock, /allow list:\s*if resource\.data\.status == 'published' \|\| isActiveStaff\(\);/);
+  assert.match(
+    publicCommentsBlock,
+    /allow create:\s*if isValidId\(commentId\) && isValidPublicComment\(incoming\(\)\) &&[\s\S]*?incoming\(\)\.status == 'published' &&[\s\S]*?incoming\(\)\.createdAt == request\.time &&[\s\S]*?incoming\(\)\.updatedAt == request\.time;/,
+  );
+  assert.match(
+    publicCommentsBlock,
+    /allow update:\s*if isValidId\(commentId\) && isManagementOrAdmin\(\) && isValidPublicComment\(incoming\(\)\) &&[\s\S]*?incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['status', 'updatedAt'\]\);/,
+  );
+  assert.match(publicCommentsBlock, /allow delete:\s*if isValidId\(commentId\) && isManagementOrAdmin\(\);/);
+  const commentValidatorMatch = rulesText.match(/function isValidPublicComment\(data\) \{[\s\S]*?\n    \}/);
+  assert.ok(commentValidatorMatch, 'Missing isValidPublicComment validator');
+  const validatorBody = commentValidatorMatch[0];
+  assert.doesNotMatch(validatorBody, /email|phone|contact|address|uid/i, 'public_comments must not accept PII fields');
+  assert.match(
+    validatorBody,
+    /hasOnly\(\['targetType', 'targetId', 'targetTitle', 'authorName', 'visitorId', 'content', 'status', 'createdAt', 'updatedAt'\]\)/,
+  );
+});
+
+

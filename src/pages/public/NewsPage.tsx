@@ -1,225 +1,353 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Download, FileText, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Calendar, Newspaper, Search, User } from 'lucide-react';
 import type { Article, ArticleType } from '../../types.ts';
 import { ARTICLE_TYPE_LABELS } from '../../types.ts';
-import { formatDateOnlyVi } from '../../lib/errorMessages.ts';
-import { downloadMediaFile } from '../../lib/uploadClient.ts';
+import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
 import { richTextToPlainText } from '../../lib/richText.ts';
-import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { PageBanner } from '../../components/PageBanner.tsx';
+import { ResilientImage } from '../../components/HeritageMotifs.tsx';
 import { RichTextContent } from '../../components/RichTextContent.tsx';
+import { ShareButton } from '../../components/ShareButton.tsx';
+import { InteractionBar } from '../../components/InteractionBar.tsx';
+import { buildPublicShareUrl } from '../../lib/interactions.ts';
+import { Pagination } from '../../components/Pagination.tsx';
+
+const PAGE_SIZE = 9;
 
 export function NewsPage({
   articles,
   loading,
+  initialSelectedId,
+  onClearInitialSelected,
+  onNavigate,
 }: {
   articles: Article[];
-  loading: boolean;
+  loading?: boolean;
+  initialSelectedId?: string | null;
+  onClearInitialSelected?: () => void;
+  onNavigate: (path: string) => void;
 }) {
+  const [typeFilter, setTypeFilter] = useState<'all' | ArticleType>('all');
   const [search, setSearch] = useState('');
-  const [selectedType, setSelectedType] = useState<'all' | ArticleType>('all');
-  const [activeArticle, setActiveArticle] = useState<Article | null>(null);
-  const [downloadingCover, setDownloadingCover] = useState(false);
-  const [downloadError, setDownloadError] = useState('');
+  const [page, setPage] = useState(1);
+  const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
 
-  const handleDownloadCover = async (art: Article) => {
-    if (!art.coverImageUrl || downloadingCover) return;
-    setDownloadingCover(true);
-    setDownloadError('');
-    try {
-      await downloadMediaFile(art.coverImageUrl, art.title);
-    } catch {
-      setDownloadError('Chưa thể tải ảnh bìa bài viết này.');
-    } finally {
-      setDownloadingCover(false);
-    }
-  };
+  useEffect(() => {
+    if (!initialSelectedId || articles.length === 0) return;
+    const found = articles.find((a) => a.id === initialSelectedId);
+    if (found) setSelectedArticle(found);
+    onClearInitialSelected?.();
+  }, [initialSelectedId, articles, onClearInitialSelected]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return articles.filter((a) => {
-      if (selectedType !== 'all' && a.articleType !== selectedType) return false;
+      if (typeFilter !== 'all' && a.articleType !== typeFilter) return false;
       if (!q) return true;
-      return (
-        a.title.toLowerCase().includes(q) ||
-        (a.summary || '').toLowerCase().includes(q) ||
-        richTextToPlainText(a.content).toLowerCase().includes(q)
-      );
+      return [a.title, a.summary, a.content, a.categoryName, a.keywords]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [articles, search, selectedType]);
+  }, [articles, typeFilter, search]);
 
-  if (activeArticle) {
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedArticles = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+  const featuredLead = safePage === 1 && !search.trim() && typeFilter === 'all' ? pagedArticles[0] || null : null;
+  const gridArticles = featuredLead ? pagedArticles.slice(1) : pagedArticles;
+
+  const relatedArticles = useMemo(() => {
+    if (!selectedArticle) return [];
+    return articles
+      .filter((a) => a.id !== selectedArticle.id)
+      .sort((a, b) => Number(b.articleType === selectedArticle.articleType) - Number(a.articleType === selectedArticle.articleType))
+      .slice(0, 3);
+  }, [selectedArticle, articles]);
+
+  if (selectedArticle) {
     return (
-      <div className="max-w-[900px] mx-auto px-4 sm:px-6 py-12 space-y-6">
-        <button
-          type="button"
-          onClick={() => setActiveArticle(null)}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#7D1F25] hover:underline"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Quay lại danh sách Tin tức – Hoạt động</span>
-        </button>
+      <div className="bg-[#F8F3EA]">
+        <PageBanner
+          kicker={ARTICLE_TYPE_LABELS[selectedArticle.articleType]}
+          title={selectedArticle.title}
+          subtitle={selectedArticle.summary}
+          breadcrumbs={[
+            { label: 'Tin tức hoạt động', path: '/tin-tuc' },
+            { label: selectedArticle.title },
+          ]}
+          onNavigate={(path) => {
+            setSelectedArticle(null);
+            if (path !== '/tin-tuc') onNavigate(path);
+          }}
+          backdropUrl={selectedArticle.coverImageUrl || AUTHENTIC_TEMPLE_IMAGES.mainHall}
+        />
 
-        <article className="bg-[#FFFFFF] border border-[#D7B875]/55 rounded-lg p-6 sm:p-10 space-y-6">
-          <header className="space-y-3 border-b border-[#D7B875]/40 pb-5">
-            <div className="text-xs text-[#7D1F25] font-medium flex flex-wrap items-center gap-2">
-              <span>{ARTICLE_TYPE_LABELS[activeArticle.articleType]}</span>
-              {activeArticle.publishedDate && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>Ngày đăng: {formatDateOnlyVi(activeArticle.publishedDate)}</span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>Người viết: {activeArticle.authorName}</span>
-            </div>
-            <h1 className="font-serif-heritage text-3xl sm:text-4xl font-bold text-[#332A23] leading-tight text-balance">
-              {activeArticle.title}
-            </h1>
-            {activeArticle.summary && (
-              <p className="text-base text-[#493326]/90 font-medium leading-relaxed">
-                {activeArticle.summary}
-              </p>
-            )}
-          </header>
-
-          {activeArticle.coverImageUrl && (
-            <div className="bg-[#F5EBD6]/50 rounded-md border border-[#D7B875]/40 p-2 sm:p-3 flex flex-col items-center justify-center gap-2.5">
-              <ResilientImage
-                src={activeArticle.coverImageUrl}
-                alt={activeArticle.title}
-                className="w-full h-auto max-h-[600px] object-contain rounded"
-                fallbackTitle={activeArticle.title}
-              />
+        <article className="py-12 sm:py-16 bg-[#FFFFFF]">
+          <div className="max-w-[860px] mx-auto px-4 sm:px-8 space-y-8">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFD3BF] pb-4">
               <button
                 type="button"
-                disabled={downloadingCover}
-                onClick={() => handleDownloadCover(activeArticle)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#A77B38]/70 bg-[#FBF8F0] hover:bg-[#F5EBD6] text-xs font-medium text-[#493326] transition-colors disabled:opacity-60"
+                onClick={() => setSelectedArticle(null)}
+                className="inline-flex items-center gap-2 text-sm font-medium text-[#5E1B16] hover:text-[#7A281E]"
               >
-                <Download className="w-3.5 h-3.5 text-[#7D1F25]" />
-                <span>{downloadingCover ? 'Đang tải...' : 'Tải ảnh'}</span>
+                <ArrowLeft className="w-4 h-4 text-[#B88A3B]" />
+                <span>Quay lại tin tức</span>
               </button>
-              {downloadError && <p className="text-[11px] text-[#7D1F25]">{downloadError}</p>}
+              <ShareButton
+                title={selectedArticle.title}
+                text={selectedArticle.summary}
+                url={buildPublicShareUrl('article', selectedArticle.id)}
+              />
             </div>
-          )}
 
-          <RichTextContent
-            content={activeArticle.content}
-            className="text-base text-[#332A23] leading-[1.8]"
-          />
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#624E42]">
+              {selectedArticle.publishedDate && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#B88A3B]" />
+                  <span>{selectedArticle.publishedDate}</span>
+                </span>
+              )}
+              {selectedArticle.authorName && (
+                <span className="inline-flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#B88A3B]" />
+                  <span>{selectedArticle.authorName}</span>
+                </span>
+              )}
+              {selectedArticle.source && <span>Nguồn: {selectedArticle.source}</span>}
+            </div>
 
-          {activeArticle.source && (
-            <footer className="pt-4 border-t border-[#D7B875]/35 text-xs text-[#493326]/80">
-              Nguồn thông tin: {activeArticle.source}
-            </footer>
-          )}
+            {selectedArticle.coverImageUrl && (
+              <figure className="bg-[#F8F3EA] border border-[#DFD3BF] p-3 rounded-sm">
+                <ResilientImage
+                  src={selectedArticle.coverImageUrl}
+                  alt={selectedArticle.title}
+                  className="w-full max-h-[480px] object-contain mx-auto"
+                />
+              </figure>
+            )}
+
+            <div className="text-[15px] sm:text-base text-[#2B1F19] leading-[1.85]">
+              <RichTextContent content={selectedArticle.content} />
+            </div>
+
+            <InteractionBar
+              targetType="article"
+              targetId={selectedArticle.id}
+              targetTitle={selectedArticle.title}
+              shareText={selectedArticle.summary}
+              defaultCommentsOpen
+            />
+
+            {relatedArticles.length > 0 && (
+              <div className="pt-10 border-t border-[#DFD3BF]">
+                <h2 className="font-serif-heritage text-2xl font-semibold text-[#5E1B16] mb-5">
+                  Bài viết liên quan
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                  {relatedArticles.map((art) => (
+                    <button
+                      key={art.id || art.slug}
+                      type="button"
+                      onClick={() => {
+                        setSelectedArticle(art);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="text-left bg-[#F8F3EA] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm p-4 transition-colors"
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#B88A3B]">
+                        {ARTICLE_TYPE_LABELS[art.articleType]}
+                      </p>
+                      <p className="mt-1 font-serif-heritage text-base font-semibold text-[#5E1B16] line-clamp-2 leading-snug">
+                        {art.title}
+                      </p>
+                      {art.publishedDate && (
+                        <p className="mt-2 text-xs text-[#624E42]">{art.publishedDate}</p>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </article>
       </div>
     );
   }
 
   return (
-    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8">
-      <SectionHeader
-        kicker="Thông tin chính thức"
-        title="Tin tức – Hoạt động Đình Thần Mỹ Thọ"
-        subtitle="Tổng hợp tin tức của đình, hoạt động Ban Quản lý, cộng đồng, công tác tu bổ bảo tồn và thông báo mới."
+    <div className="bg-[#F8F3EA]">
+      <PageBanner
+        kicker="Thông tin & thông báo"
+        title="Tin tức & Hoạt động"
+        subtitle="Cập nhật hoạt động Ban Tế Tự, công tác tu bổ, lễ hội và sinh hoạt cộng đồng tại Đình Thần Mỹ Thọ."
+        breadcrumbs={[{ label: 'Tin tức hoạt động' }]}
+        onNavigate={onNavigate}
+        backdropUrl={AUTHENTIC_TEMPLE_IMAGES.mainHall}
       />
 
-      <div className="bg-[#F5EBD6]/60 border border-[#D7B875]/55 rounded-lg p-4 space-y-4">
-        <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-[#493326]/60 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tìm kiếm bài viết, thông báo..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-md bg-[#FBF8F0] border border-[#D7B875]/70 text-sm text-[#332A23] focus:outline-none focus:border-[#7D1F25]"
-          />
-        </div>
+      <section className="py-14 sm:py-20 bg-[#FFFFFF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-10">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTypeFilter('all');
+                  setPage(1);
+                }}
+                className={`px-3.5 py-2 text-xs font-medium rounded-sm border transition-colors ${
+                  typeFilter === 'all'
+                    ? 'bg-[#5E1B16] border-[#5E1B16] text-[#FFFFFF]'
+                    : 'bg-[#F8F3EA] border-[#DFD3BF] text-[#2B1F19] hover:border-[#B88A3B]'
+                }`}
+              >
+                Tất cả ({articles.length})
+              </button>
+              {(Object.keys(ARTICLE_TYPE_LABELS) as ArticleType[]).map((key) => {
+                const count = articles.filter((a) => a.articleType === key).length;
+                if (count === 0) return null;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setTypeFilter(key);
+                      setPage(1);
+                    }}
+                    className={`px-3.5 py-2 text-xs font-medium rounded-sm border transition-colors ${
+                      typeFilter === key
+                        ? 'bg-[#5E1B16] border-[#5E1B16] text-[#FFFFFF]'
+                        : 'bg-[#F8F3EA] border-[#DFD3BF] text-[#2B1F19] hover:border-[#B88A3B]'
+                    }`}
+                  >
+                    {ARTICLE_TYPE_LABELS[key]} ({count})
+                  </button>
+                );
+              })}
+            </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedType('all')}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-              selectedType === 'all'
-                ? 'bg-[#7D1F25] text-[#FBF8F0]'
-                : 'bg-[#FBF8F0] text-[#493326] hover:bg-[#D7B875]/35'
-            }`}
-          >
-            Tất cả ({articles.length})
-          </button>
-          {(Object.keys(ARTICLE_TYPE_LABELS) as ArticleType[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setSelectedType(t)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                selectedType === t
-                  ? 'bg-[#7D1F25] text-[#FBF8F0]'
-                  : 'bg-[#FBF8F0] text-[#493326] hover:bg-[#D7B875]/35'
-              }`}
-            >
-              {ARTICLE_TYPE_LABELS[t]}
-            </button>
-          ))}
-        </div>
-      </div>
+            <div className="relative w-full lg:w-72 shrink-0">
+              <Search className="w-4 h-4 text-[#B88A3B] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Tìm kiếm bài viết..."
+                className="w-full pl-9 pr-3 py-2 text-sm bg-[#F8F3EA] border border-[#DFD3BF] focus:border-[#B88A3B] rounded-sm outline-none"
+              />
+            </div>
+          </div>
 
-      {loading ? (
-        <div className="py-12 text-center text-sm text-[#493326]">Đang tải tin tức và hoạt động...</div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-[#F5EBD6]/50 border border-[#D7B875]/50 rounded-lg p-8 text-center max-w-2xl mx-auto space-y-2">
-          <FileText className="w-8 h-8 text-[#7D1F25]/70 mx-auto" />
-          <p className="text-sm text-[#493326]">
-            {articles.length === 0
-              ? 'Hiện chưa có bài viết hoặc thông báo nào được xuất bản.'
-              : 'Không tìm thấy bài viết phù hợp với từ khóa tìm kiếm.'}
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filtered.map((art) => (
-            <article
-              key={art.id}
-              onClick={() => setActiveArticle(art)}
-              className="cursor-pointer bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg overflow-hidden hover:border-[#7D1F25] transition-colors flex flex-col"
-            >
-              {art.coverImageUrl && (
-                <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
-                  <ResilientImage
-                    src={art.coverImageUrl}
-                    alt={art.title}
-                    className="w-full h-full object-contain"
-                    fallbackTitle={art.title}
-                  />
+          {loading ? (
+            <p className="text-center text-sm text-[#624E42] py-12">Đang tải danh sách bài viết...</p>
+          ) : filtered.length === 0 ? (
+            <div className="bg-[#F8F3EA] border border-[#DFD3BF] p-10 text-center rounded-sm space-y-2">
+              <Newspaper className="w-8 h-8 text-[#B88A3B] mx-auto" strokeWidth={1.5} />
+              <p className="font-serif-heritage text-xl text-[#5E1B16]">
+                Chưa có bài viết phù hợp
+              </p>
+              <p className="text-sm text-[#624E42]">
+                Vui lòng thử từ khóa hoặc danh mục khác.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-10">
+              {featuredLead && (
+                <article className="bg-[#F8F3EA] border border-[#DFD3BF] rounded-sm grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+                  {featuredLead.coverImageUrl && (
+                    <div className="lg:col-span-6 bg-[#FFFFFF] p-4 flex items-center justify-center border-b lg:border-b-0 lg:border-r border-[#DFD3BF]">
+                      <ResilientImage
+                        src={featuredLead.coverImageUrl}
+                        alt={featuredLead.title}
+                        className="max-h-80 max-w-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className={`${featuredLead.coverImageUrl ? 'lg:col-span-6' : 'lg:col-span-12'} p-6 sm:p-8 flex flex-col justify-between`}>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B88A3B]">
+                        Bài viết mới nhất · {ARTICLE_TYPE_LABELS[featuredLead.articleType]}
+                      </p>
+                      <h2 className="mt-2 font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] leading-snug">
+                        {featuredLead.title}
+                      </h2>
+                      {featuredLead.publishedDate && (
+                        <p className="mt-2 text-xs text-[#624E42]">{featuredLead.publishedDate}</p>
+                      )}
+                      <p className="mt-4 text-sm sm:text-[15px] text-[#2B1F19]/85 line-clamp-4 leading-relaxed">
+                        {featuredLead.summary || richTextToPlainText(featuredLead.content)}
+                      </p>
+                    </div>
+                    <div className="mt-6">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedArticle(featuredLead);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="px-5 py-2.5 rounded-sm bg-[#5E1B16] hover:bg-[#7A281E] text-[#FFFFFF] text-xs font-semibold transition-colors"
+                      >
+                        Đọc chi tiết
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              )}
+
+              {gridArticles.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {gridArticles.map((art) => (
+                    <article
+                      key={art.id || art.slug}
+                      className="bg-[#F8F3EA] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm overflow-hidden flex flex-col transition-colors"
+                    >
+                      {art.coverImageUrl && (
+                        <div className="bg-[#FFFFFF] p-3 flex items-center justify-center h-48 border-b border-[#DFD3BF]">
+                          <ResilientImage
+                            src={art.coverImageUrl}
+                            alt={art.title}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                      )}
+                      <div className="p-5 flex-1 flex flex-col justify-between">
+                        <div>
+                          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B88A3B]">
+                            {ARTICLE_TYPE_LABELS[art.articleType]}
+                            {art.publishedDate ? ` · ${art.publishedDate}` : ''}
+                          </p>
+                          <h3 className="mt-1.5 font-serif-heritage text-xl font-semibold text-[#5E1B16] leading-snug line-clamp-2">
+                            {art.title}
+                          </h3>
+                          <p className="mt-2 text-sm text-[#624E42] line-clamp-3 leading-relaxed">
+                            {art.summary || richTextToPlainText(art.content)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedArticle(art);
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="mt-5 text-left text-xs font-semibold text-[#5E1B16] hover:text-[#7A281E]"
+                        >
+                          Đọc bài viết →
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
               )}
-              <div className="p-5 flex-1 flex flex-col">
-                <div className="text-xs text-[#493326]/75 mb-1.5">
-                  <span className="text-[#7D1F25] font-medium">{ARTICLE_TYPE_LABELS[art.articleType]}</span>
-                  {art.publishedDate && (
-                    <>
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      <span>{formatDateOnlyVi(art.publishedDate)}</span>
-                    </>
-                  )}
-                </div>
-                <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23] mb-2">
-                  {art.title}
-                </h3>
-                <p className="text-sm text-[#493326]/85 line-clamp-3 leading-relaxed flex-1">
-                  {art.summary || richTextToPlainText(art.content)}
-                </p>
-                <span className="mt-4 text-xs font-semibold text-[#7D1F25]">
-                  Đọc chi tiết →
-                </span>
-              </div>
-            </article>
-          ))}
+
+              <Pagination currentPage={safePage} totalPages={totalPages} onPageChange={(p) => { setPage(p); window.scrollTo({ top: 260, behavior: 'smooth' }); }} />
+            </div>
+          )}
         </div>
-      )}
+      </section>
     </div>
   );
 }

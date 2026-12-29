@@ -1,23 +1,58 @@
 import crypto from 'crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
-import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
+
+const DEFAULT_FIREBASE_CONFIG = {
+  projectId: 'gen-lang-client-0836046342',
+  firestoreDatabaseId: 'ai-studio-remixnhthnmthdis-4619d76c-48ae-4c8f-a57d-36426e5ed8d3',
+  apiKey: '',
+};
+
+function loadFirebaseConfig(): { projectId: string; firestoreDatabaseId: string; apiKey: string } {
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), '..', 'firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidates) {
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<typeof DEFAULT_FIREBASE_CONFIG>;
+        return {
+          projectId: (process.env['FIREBASE_PROJECT_ID'] || parsed.projectId || DEFAULT_FIREBASE_CONFIG.projectId).trim(),
+          firestoreDatabaseId: (
+            process.env['FIRESTORE_DATABASE_ID'] ||
+            parsed.firestoreDatabaseId ||
+            DEFAULT_FIREBASE_CONFIG.firestoreDatabaseId
+          ).trim(),
+          apiKey: (process.env['FIREBASE_API_KEY'] || parsed.apiKey || '').trim(),
+        };
+      }
+    } catch {
+      // fall through to next candidate
+    }
+  }
+  return {
+    projectId: (process.env['FIREBASE_PROJECT_ID'] || DEFAULT_FIREBASE_CONFIG.projectId).trim(),
+    firestoreDatabaseId: (
+      process.env['FIRESTORE_DATABASE_ID'] || DEFAULT_FIREBASE_CONFIG.firestoreDatabaseId
+    ).trim(),
+    apiKey: (process.env['FIREBASE_API_KEY'] || '').trim(),
+  };
+}
 
 const ROOT_ADMIN_EMAIL = 'dinhthanmytho@gmail.com';
 const MAX_GITHUB_PUBLIC_BYTES = 5 * 1024 * 1024;
 
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({
-      projectId: firebaseConfig.projectId,
-    });
-const adminAuth = getAuth(adminApp);
+interface VerifiedUser {
+  uid: string;
+  email: string;
+  email_verified: boolean;
+}
 
 interface StaffAuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedUser;
   idToken?: string;
   staffRole?: string;
 }
@@ -226,12 +261,50 @@ function isAllowedGitHubVerifyUrl(parsed: URL, cfg: ReturnType<typeof getGitHubP
   return false;
 }
 
-async function fetchCallerStaffRole(uid: string, email: string | undefined, idToken: string): Promise<{ active: boolean; role: string }> {
+/**
+ * Verifies a Firebase ID token via Google Identity Toolkit REST API.
+ * Works identically on Node 18/20/22+ without firebase-admin bundling issues on Vercel.
+ */
+async function verifyFirebaseIdToken(idToken: string, apiKey: string): Promise<VerifiedUser | null> {
+  if (!apiKey) return null;
+  try {
+    const resp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+        disabled?: boolean;
+      }>;
+    };
+    const u = data.users?.[0];
+    if (!u || !u.localId || u.disabled) return null;
+    return {
+      uid: u.localId,
+      email: u.email || '',
+      email_verified: Boolean(u.emailVerified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCallerStaffRole(
+  uid: string,
+  email: string,
+  idToken: string,
+  cfg: { projectId: string; firestoreDatabaseId: string },
+): Promise<{ active: boolean; role: string }> {
   if (email === ROOT_ADMIN_EMAIL) {
     return { active: true, role: 'super_admin' };
   }
   try {
-    const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/staff_accounts/${encodeURIComponent(uid)}`;
+    const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/staff_accounts/${encodeURIComponent(uid)}`;
     const resp = await fetch(url, {
       headers: { Authorization: `Bearer ${idToken}` },
     });
@@ -261,24 +334,29 @@ async function requireStaffAuth(req: StaffAuthRequest, res: Response, next: Next
     res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ.' });
     return;
   }
-  try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) {
-      res.status(403).json({ error: 'Tài khoản cần xác minh email trước khi truy cập.' });
-      return;
-    }
-    const staff = await fetchCallerStaffRole(decoded.uid, decoded.email, token);
-    if (!staff.active) {
-      res.status(403).json({ error: 'Bạn chưa được cấp quyền hoặc tài khoản đang bị khóa.' });
-      return;
-    }
-    req.user = decoded;
-    req.idToken = token;
-    req.staffRole = staff.role;
-    next();
-  } catch {
-    res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' });
+  const fbCfg = loadFirebaseConfig();
+  if (!fbCfg.apiKey) {
+    res.status(503).json({ error: 'Thiếu cấu hình xác thực Firebase trên máy chủ.' });
+    return;
   }
+  const decoded = await verifyFirebaseIdToken(token, fbCfg.apiKey);
+  if (!decoded) {
+    res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.' });
+    return;
+  }
+  if (!decoded.email_verified) {
+    res.status(403).json({ error: 'Tài khoản cần xác minh email trước khi truy cập.' });
+    return;
+  }
+  const staff = await fetchCallerStaffRole(decoded.uid, decoded.email, token, fbCfg);
+  if (!staff.active) {
+    res.status(403).json({ error: 'Bạn chưa được cấp quyền hoặc tài khoản đang bị khóa.' });
+    return;
+  }
+  req.user = decoded;
+  req.idToken = token;
+  req.staffRole = staff.role;
+  next();
 }
 
 const app = express();
@@ -286,7 +364,14 @@ app.set('trust proxy', true);
 app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, runtime: 'vercel-serverless' });
+  const gh = getGitHubPagesConfig();
+  const fb = loadFirebaseConfig();
+  res.json({
+    ok: true,
+    runtime: 'vercel-serverless',
+    githubPagesReady: gh.ready,
+    firebaseConfigReady: Boolean(fb.projectId && fb.firestoreDatabaseId && fb.apiKey),
+  });
 });
 
 app.get('/api/storage/status', requireStaffAuth, (_req: StaffAuthRequest, res: Response) => {

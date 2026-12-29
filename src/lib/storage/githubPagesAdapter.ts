@@ -101,8 +101,23 @@ export class GitHubPagesStorageAdapter implements StorageAdapter {
       method: 'POST',
       body: formData,
     });
-    const data = (await resp.json()) as GitHubPublishApiResponse;
+    const rawText = await resp.text();
+    let data: Partial<GitHubPublishApiResponse> = {};
+    try {
+      data = rawText ? (JSON.parse(rawText) as Partial<GitHubPublishApiResponse>) : {};
+    } catch {
+      if (resp.status === 413) {
+        throw new Error('Dung lượng ảnh vượt quá giới hạn nhận tệp của máy chủ (tối đa ~4 MB mỗi ảnh trên Vercel). Hệ thống đã cố nén nhưng ảnh vẫn quá lớn.');
+      }
+      if (resp.status >= 500) {
+        throw new Error(`Máy chủ xuất bản ảnh đang gặp sự cố (HTTP ${resp.status}). Nếu đang dùng Vercel, hãy đồng bộ mã nguồn mới nhất lên GitHub và kiểm tra biến môi trường GITHUB_TOKEN.`);
+      }
+      throw new Error(`Phản hồi máy chủ khi tải ảnh không hợp lệ (HTTP ${resp.status}).`);
+    }
     if (!resp.ok || !data.ok) {
+      if (resp.status === 413) {
+        throw new Error('Dung lượng ảnh vượt quá giới hạn nhận tệp của máy chủ (tối đa ~4 MB mỗi ảnh).');
+      }
       throw new Error(
         data.error || `Không thể xuất bản tệp lên kho GitHub Pages công khai (HTTP ${resp.status}).`,
       );
@@ -112,9 +127,9 @@ export class GitHubPagesStorageAdapter implements StorageAdapter {
       assetId,
       provider: this.providerId,
       assetRole: opts.assetRole,
-      storagePath: data.storagePath,
-      externalId: data.blobSha || data.commitSha,
-      publicUrl: data.publicUrl,
+      storagePath: data.storagePath || opts.targetPath,
+      externalId: data.blobSha || data.commitSha || '',
+      publicUrl: data.publicUrl || '',
       originalFileName: cleanName,
       mimeType: data.mimeType || mimeType,
       sizeBytes: data.sizeBytes || bytes.byteLength,

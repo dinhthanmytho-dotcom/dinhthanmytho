@@ -358,6 +358,30 @@ export interface BenefactorPartner {
   updatedAt?: unknown;
 }
 
+export type PublicTargetType = 'article' | 'media' | 'festival' | 'sac_phong';
+
+export interface PublicLike {
+  id?: string;
+  targetType: PublicTargetType;
+  targetId: string;
+  visitorId: string;
+  displayName: string;
+  createdAt?: unknown;
+}
+
+export interface PublicComment {
+  id?: string;
+  targetType: PublicTargetType;
+  targetId: string;
+  targetTitle?: string;
+  authorName: string;
+  visitorId: string;
+  content: string;
+  status: 'published' | 'hidden';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export const ROLE_LABELS: Record<StaffRole, string> = {
   super_admin: 'Quản trị viên cao nhất',
   management_board: 'Ban Quản lý / Ban Tế tự',

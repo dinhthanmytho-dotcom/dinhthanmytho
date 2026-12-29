@@ -1,114 +1,188 @@
 import React from 'react';
-import { BookOpen, ExternalLink, Landmark } from 'lucide-react';
-import type { HistoryMilestone } from '../../types.ts';
+import { BookOpen, ExternalLink, History } from 'lucide-react';
+import type { HistoryMilestone, MediaItem } from '../../types.ts';
 import { VERIFICATION_LABELS } from '../../types.ts';
+import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
+import { PageBanner } from '../../components/PageBanner.tsx';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
 import { RichTextContent } from '../../components/RichTextContent.tsx';
 
 export function HistoryPage({
   milestones,
+  mediaItems,
   loading,
+  onSelectMedia,
   onNavigate,
 }: {
   milestones: HistoryMilestone[];
-  loading: boolean;
+  mediaItems: MediaItem[];
+  loading?: boolean;
+  onSelectMedia: (item: MediaItem, list?: MediaItem[]) => void;
   onNavigate: (path: string) => void;
 }) {
+  const historyPhotos = mediaItems.filter(
+    (m) => m.mediaKind === 'image' && (m.category === 'lich_su' || m.category === 'trung_tu')
+  );
+
+  const sources = Array.from(
+    new Set(
+      milestones
+        .map((m) => m.source?.trim())
+        .filter((s): s is string => Boolean(s && s.length > 0))
+    )
+  );
+
   return (
-    <div className="max-w-[1100px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
-      <SectionHeader
-        kicker="Dòng thời gian"
-        title="Lịch sử hình thành Đình Thần Mỹ Thọ"
-        subtitle="Mỗi mốc lịch sử đều ghi rõ nguồn cung cấp, tài liệu tham khảo và trạng thái xác minh thực tế."
+    <div className="bg-[#F8F3EA]">
+      <PageBanner
+        kicker="Chuyên mục lịch sử"
+        title="Lịch sử hình thành & phát triển"
+        subtitle="Tổng hợp các dấu mốc lịch sử, quá trình trùng tu, bảo tồn và tư liệu tham khảo chính thống về Đình Thần Mỹ Thọ."
+        breadcrumbs={[{ label: 'Lịch sử đình' }]}
+        onNavigate={onNavigate}
+        backdropUrl={AUTHENTIC_TEMPLE_IMAGES.mainHall}
       />
 
-      {loading ? (
-        <div className="py-12 text-center text-sm text-[#493326]">Đang tải dữ liệu dòng thời gian...</div>
-      ) : milestones.length === 0 ? (
-        <div className="bg-[#F5EBD6]/60 border border-[#D7B875]/60 rounded-lg p-8 text-center max-w-2xl mx-auto space-y-3">
-          <Landmark className="w-8 h-8 text-[#7D1F25] mx-auto" />
-          <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23]">
-            Hồ sơ dòng thời gian đang được bổ sung
-          </h3>
-          <p className="text-sm text-[#493326] leading-relaxed">
-            Ban Quản lý Đình Thần Mỹ Thọ đang tổng hợp và đối chiếu các mốc niên đại từ tài liệu địa chí, bia ký và tư liệu của các bậc cao niên để bảo đảm tính chính xác tuyệt đối trước khi công bố.
-          </p>
-          <button
-            type="button"
-            onClick={() => onNavigate('/lien-he')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#7D1F25] text-[#FBF8F0] text-sm font-medium hover:bg-[#632027]"
-          >
-            Đóng góp tư liệu lịch sử
-          </button>
-        </div>
-      ) : (
-        <div className="relative space-y-8 before:hidden md:before:block before:absolute before:left-[180px] before:top-2 before:bottom-2 before:w-px before:bg-[#A77B38]/40">
-          {milestones.map((m, idx) => (
-            <div key={m.id} className="md:grid md:grid-cols-[160px_40px_1fr] gap-4 items-start">
-              <div className="md:text-right pb-2 md:pb-0">
-                <span className="font-serif-heritage text-lg font-bold text-[#7D1F25] block">
-                  {m.periodLabel}
-                </span>
-                <span className="text-xs text-[#493326]/75">
-                  Mốc {String(idx + 1).padStart(2, '0')} · {VERIFICATION_LABELS[m.verificationStatus]}
-                </span>
-              </div>
+      {/* Dòng thời gian chi tiết */}
+      <section className="py-16 sm:py-20 bg-[#FFFFFF] border-b border-[#DFD3BF]">
+        <div className="max-w-[1040px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Biên niên sự kiện"
+            title="Dòng thời gian lịch sử"
+            subtitle="Các giai đoạn phát triển được sắp xếp theo trình tự thời gian từ dữ liệu đã công bố."
+          />
 
-              <div className="hidden md:flex justify-center pt-1.5 relative z-10">
-                <span className="w-3.5 h-3.5 rounded-full bg-[#7D1F25] border-2 border-[#FBF8F0] ring-2 ring-[#A77B38]" />
-              </div>
+          {loading ? (
+            <p className="text-center text-sm text-[#624E42] py-10">Đang tải tư liệu lịch sử...</p>
+          ) : milestones.length === 0 ? (
+            <div className="bg-[#F8F3EA] border border-[#DFD3BF] p-10 text-center rounded-sm space-y-2">
+              <History className="w-8 h-8 text-[#B88A3B] mx-auto" strokeWidth={1.5} />
+              <p className="font-serif-heritage text-xl text-[#5E1B16]">
+                Đang cập nhật tư liệu lịch sử
+              </p>
+              <p className="text-sm text-[#624E42]">
+                Ban Quản lý đang tiếp tục tổng hợp và đối chiếu các mốc thời gian trước khi công bố.
+              </p>
+            </div>
+          ) : (
+            <div className="relative pl-6 sm:pl-10 border-l-2 border-[#B88A3B]/60 space-y-10">
+              {milestones.map((m, idx) => (
+                <article
+                  key={m.id || `${m.yearSort}-${idx}`}
+                  className="relative bg-[#F8F3EA] border border-[#DFD3BF] rounded-sm p-6 sm:p-8"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-[33px] sm:-left-[49px] top-7 w-4 h-4 rounded-full bg-[#5E1B16] border-2 border-[#B88A3B]"
+                  />
 
-              <article className="bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D7B875]/30 pb-3">
-                  <h3 className="font-serif-heritage text-2xl font-semibold text-[#332A23]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <span className="text-xs font-semibold uppercase tracking-[0.2em] text-[#B88A3B] tabular-nums">
+                      {m.periodLabel || m.yearSort}
+                    </span>
+                    <span className="text-[11px] font-medium text-[#7A281E] bg-[#FFFFFF] border border-[#DFD3BF] px-2.5 py-1 rounded-sm">
+                      {VERIFICATION_LABELS[m.verificationStatus]}
+                    </span>
+                  </div>
+
+                  <h3 className="font-serif-heritage text-2xl font-semibold text-[#5E1B16] leading-snug">
                     {m.title}
                   </h3>
-                  <span className="text-xs font-medium text-[#7D1F25]">
-                    {VERIFICATION_LABELS[m.verificationStatus]}
-                  </span>
-                </div>
 
-                {m.imageUrl && (
-                  <div className="bg-[#F5EBD6]/50 p-2 rounded-md border border-[#D7B875]/35 flex items-center justify-center">
+                  {m.imageUrl && (
+                    <figure className="mt-5 bg-[#FFFFFF] border border-[#DFD3BF] p-3 rounded-sm">
+                      <ResilientImage
+                        src={m.imageUrl}
+                        alt={m.title}
+                        className="w-full max-h-[420px] object-contain mx-auto"
+                      />
+                    </figure>
+                  )}
+
+                  <div className="mt-4 text-[15px] text-[#2B1F19]/90 leading-[1.8]">
+                    <RichTextContent content={m.content} />
+                  </div>
+
+                  {(m.source || m.referenceDocUrl) && (
+                    <div className="mt-5 pt-4 border-t border-[#DFD3BF] flex flex-wrap items-center justify-between gap-3 text-xs text-[#624E42]">
+                      {m.source && (
+                        <span>
+                          <strong className="text-[#5E1B16]">Nguồn tư liệu:</strong> {m.source}
+                        </span>
+                      )}
+                      {m.referenceDocUrl && (
+                        <a
+                          href={m.referenceDocUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-medium text-[#7A281E] hover:underline"
+                        >
+                          <span>Xem tài liệu tham khảo</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-[#B88A3B]" />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Hình ảnh lịch sử & trùng tu (real records only) */}
+      {historyPhotos.length > 0 && (
+        <section className="py-16 sm:py-20 bg-[#F8F3EA] border-b border-[#DFD3BF]">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+            <SectionHeader
+              kicker="Tư liệu ảnh"
+              title="Hình ảnh lịch sử & các đợt trùng tu"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {historyPhotos.map((item) => (
+                <button
+                  key={item.id || item.mediaCode}
+                  type="button"
+                  onClick={() => onSelectMedia(item, historyPhotos)}
+                  className="text-left bg-[#FFFFFF] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm overflow-hidden transition-colors"
+                >
+                  <div className="p-3 bg-[#F8F3EA] flex items-center justify-center h-56">
                     <ResilientImage
-                      src={m.imageUrl}
-                      alt={m.title}
-                      className="w-full h-auto max-h-[520px] object-contain rounded"
-                      fallbackTitle={m.title}
+                      src={item.thumbnailUrl || item.fileUrl}
+                      alt={item.title}
+                      className="max-h-full max-w-full object-contain"
                     />
                   </div>
-                )}
-
-                <RichTextContent
-                  content={m.content}
-                  className="text-sm sm:text-base text-[#332A23] leading-relaxed"
-                />
-
-                {(m.source || m.referenceDocUrl) && (
-                  <div className="pt-3 border-t border-[#D7B875]/30 text-xs text-[#493326]/85 flex flex-wrap items-center justify-between gap-3">
-                    {m.source && (
-                      <span className="inline-flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5 text-[#A77B38]" />
-                        Nguồn: {m.source}
-                      </span>
-                    )}
-                    {m.referenceDocUrl && (
-                      <a
-                        href={m.referenceDocUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[#7D1F25] font-medium hover:underline"
-                      >
-                        <span>Xem tài liệu tham khảo</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
+                  <div className="p-4 border-t border-[#DFD3BF]">
+                    <p className="text-sm font-medium text-[#5E1B16] line-clamp-2">{item.title}</p>
+                    {item.capturedDate && (
+                      <p className="text-xs text-[#624E42] mt-1">{item.capturedDate}</p>
                     )}
                   </div>
-                )}
-              </article>
+                </button>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        </section>
+      )}
+
+      {/* Nguồn tài liệu tham khảo */}
+      {sources.length > 0 && (
+        <section className="py-14 bg-[#FFFFFF]">
+          <div className="max-w-[1040px] mx-auto px-4 sm:px-8">
+            <div className="flex items-center gap-2.5 mb-4">
+              <BookOpen className="w-5 h-5 text-[#B88A3B]" />
+              <h2 className="font-serif-heritage text-2xl font-semibold text-[#5E1B16]">
+                Nguồn tài liệu tham khảo
+              </h2>
+            </div>
+            <ul className="space-y-2 text-sm text-[#624E42] list-disc pl-6">
+              {sources.map((src) => (
+                <li key={src}>{src}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
       )}
     </div>
   );

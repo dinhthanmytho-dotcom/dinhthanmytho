@@ -471,6 +471,34 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPublicLike(data) {
+      return data.keys().hasAll(['targetType', 'targetId', 'visitorId', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['targetType', 'targetId', 'visitorId', 'displayName', 'createdAt']) &&
+        data.targetType in ['article', 'media', 'festival', 'sac_phong'] &&
+        isReqStr(data, 'targetId', 1, 80) &&
+        data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isReqStr(data, 'visitorId', 8, 48) &&
+        data.visitorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isReqStr(data, 'displayName', 1, 80) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPublicComment(data) {
+      return data.keys().hasAll(['targetType', 'targetId', 'authorName', 'visitorId', 'content', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['targetType', 'targetId', 'targetTitle', 'authorName', 'visitorId', 'content', 'status', 'createdAt', 'updatedAt']) &&
+        data.targetType in ['article', 'media', 'festival', 'sac_phong'] &&
+        isReqStr(data, 'targetId', 1, 80) &&
+        data.targetId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isOptStr(data, 'targetTitle', 220) &&
+        isReqStr(data, 'authorName', 2, 80) &&
+        isReqStr(data, 'visitorId', 8, 48) &&
+        data.visitorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isReqStr(data, 'content', 2, 1500) &&
+        data.status in ['published', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 5. Collection Security Rules
 
     match /site_settings/{settingId} {
@@ -847,6 +875,30 @@ service cloud.firestore {
           ]))
         );
       allow delete: if isValidId(partnerId) && isManagementOrAdmin();
+    }
+
+    match /public_likes/{likeId} {
+      allow get: if isValidId(likeId);
+      allow list: if resource.data.targetType in ['article', 'media', 'festival', 'sac_phong'];
+      allow create: if isValidId(likeId) && isValidPublicLike(incoming()) &&
+        likeId == incoming().targetType + '_' + incoming().targetId + '_' + incoming().visitorId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(likeId) && isManagementOrAdmin();
+    }
+
+    match /public_comments/{commentId} {
+      allow get: if isValidId(commentId) && (existing().status == 'published' || isActiveStaff());
+      allow list: if resource.data.status == 'published' || isActiveStaff();
+      allow create: if isValidId(commentId) && isValidPublicComment(incoming()) &&
+        incoming().status == 'published' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(commentId) && isManagementOrAdmin() && isValidPublicComment(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(commentId) && isManagementOrAdmin();
     }
   }
 }

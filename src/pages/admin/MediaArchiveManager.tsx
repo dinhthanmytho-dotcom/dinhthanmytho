@@ -343,11 +343,14 @@ export function MediaArchiveManager({
     const added: QueuedCapture[] = [];
     for (let i = 0; i < files.length; i += 1) {
       const f = files[i];
+      const isImg =
+        f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name);
+      const rawTitle = f.name.replace(/\.[^.]+$/, '').trim().slice(0, 200);
       added.push({
         id: generateDocId('file'),
         file: f,
-        previewUrl: f.type.startsWith('image/') ? URL.createObjectURL(f) : '',
-        title: f.name.replace(/\.[^.]+$/, ''),
+        previewUrl: isImg ? URL.createObjectURL(f) : '',
+        title: rawTitle.length >= 2 ? rawTitle : `Tư liệu ${Date.now().toString().slice(-4)}-${i + 1}`,
       });
     }
     setQueuedFiles((prev) => [...prev, ...added]);
@@ -369,9 +372,12 @@ export function MediaArchiveManager({
     const selectedEvent = events.find((ev) => ev.id === newEventId);
     const yearNum = newCapturedDate ? Number(newCapturedDate.slice(0, 4)) : undefined;
 
+    const randSuffix = Math.floor(10 + Math.random() * 89);
+    const safeTitle = opts.title.trim().slice(0, 210);
+    const normalizedTitle = safeTitle.length >= 2 ? safeTitle : `Tư liệu Đình Thần Mỹ Thọ ${randSuffix}`;
     const payload: Record<string, unknown> = {
-      mediaCode: `TL-${kindScope === 'video' ? 'VD' : kindScope === 'document' ? 'DOC' : 'IMG'}-${Date.now().toString().slice(-5)}`,
-      title: opts.title.trim(),
+      mediaCode: `TL-${kindScope === 'video' ? 'VD' : kindScope === 'document' ? 'DOC' : 'IMG'}-${Date.now().toString().slice(-5)}-${randSuffix}`,
+      title: normalizedTitle,
       mediaKind: opts.mediaKind,
       category: newCategory,
       description: newDescription.trim(),
@@ -417,39 +423,68 @@ export function MediaArchiveManager({
     }
     setUploading(true);
     setErrorMsg('');
+    setStatusMsg('');
     setUploadProgress(0);
     const usePublicGitHub = canPublish && publishDirect && kindScope !== 'video';
     const targetZone: StorageZone = usePublicGitHub ? 'public' : 'internal';
+    const items = [...queuedFiles];
+    const succeededIds = new Set<string>();
+    const failures: Array<{ name: string; reason: string }> = [];
+
     try {
-      for (let i = 0; i < queuedFiles.length; i += 1) {
-        const qItem = queuedFiles[i];
-        const uploaded = await uploadStaffFile(qItem.file, targetZone, (pct) => {
-          setUploadProgress(Math.round(((i + pct / 100) / queuedFiles.length) * 100));
-        });
-        await saveMediaRecordToDb({
-          title: newTitle.trim() && queuedFiles.length === 1 ? newTitle.trim() : qItem.title,
-          fileUrl: uploaded.fileUrl,
-          mediaKind: uploaded.mediaKind,
-          storageSource: inputMethod === 'camera_photo' ? 'camera_capture' : 'system_upload',
-          storageZone: targetZone,
-          mimeType: uploaded.mimeType,
-          fileSizeBytes: uploaded.sizeBytes,
-          statusOverride: usePublicGitHub ? 'published' : 'pending_review',
-        });
+      for (let i = 0; i < items.length; i += 1) {
+        const qItem = items[i];
+        const baseTitle =
+          newTitle.trim() && items.length === 1
+            ? newTitle.trim()
+            : qItem.title.trim() || qItem.file.name.replace(/\.[^.]+$/, '').trim();
+        try {
+          const uploaded = await uploadStaffFile(qItem.file, targetZone, (pct) => {
+            setUploadProgress(Math.round(((i + pct / 100) / items.length) * 100));
+          });
+          await saveMediaRecordToDb({
+            title: baseTitle,
+            fileUrl: uploaded.fileUrl,
+            mediaKind: uploaded.mediaKind,
+            storageSource: inputMethod === 'camera_photo' ? 'camera_capture' : 'system_upload',
+            storageZone: targetZone,
+            mimeType: uploaded.mimeType,
+            fileSizeBytes: uploaded.sizeBytes,
+            statusOverride: usePublicGitHub ? 'published' : 'pending_review',
+          });
+          succeededIds.add(qItem.id);
+          if (qItem.previewUrl) URL.revokeObjectURL(qItem.previewUrl);
+          setQueuedFiles((prev) => prev.filter((x) => x.id !== qItem.id));
+        } catch (itemErr) {
+          const reason = toVietnameseError(itemErr, 'Tải tệp lên thất bại.');
+          failures.push({ name: qItem.file.name || baseTitle, reason });
+        }
       }
-      setQueuedFiles([]);
-      setNewTitle('');
-      setNewDescription('');
-      stopCamera();
-      setShowAddModal(false);
-      setStatusMsg(
-        usePublicGitHub
-          ? 'Đã tải lên GitHub Pages và công khai ngay (ảnh có thể mất 30–60 giây để hiển thị công khai).'
-          : 'Đã tải lên thành công. Tư liệu đang ở trạng thái nội bộ / chờ duyệt trước khi công khai.',
-      );
-      await loadAll();
-    } catch (err) {
-      setErrorMsg(toVietnameseError(err, 'Quá trình lưu tệp chưa hoàn tất. Chưa có bản ghi nào được tạo cho tệp lỗi.'));
+
+      if (succeededIds.size > 0) {
+        await loadAll();
+      }
+
+      if (failures.length === 0) {
+        setNewTitle('');
+        setNewDescription('');
+        stopCamera();
+        setShowAddModal(false);
+        setStatusMsg(
+          usePublicGitHub
+            ? `Đã tải lên GitHub Pages và công khai ngay ${succeededIds.size} tệp (ảnh có thể mất 30–60 giây để hiển thị).`
+            : `Đã tải lên thành công ${succeededIds.size} tệp. Tư liệu đang ở trạng thái nội bộ / chờ duyệt trước khi công khai.`,
+        );
+      } else {
+        const first = failures[0];
+        const summaryPrefix =
+          succeededIds.size > 0
+            ? `Đã lưu thành công ${succeededIds.size} tệp; còn ${failures.length} tệp chưa tải được. `
+            : `Không tải được ${failures.length} tệp. `;
+        setErrorMsg(
+          `${summaryPrefix}Lỗi ở "${first.name}": ${first.reason}${failures.length > 1 ? ` (và ${failures.length - 1} tệp khác)` : ''}`,
+        );
+      }
     } finally {
       setUploading(false);
       setUploadProgress(0);

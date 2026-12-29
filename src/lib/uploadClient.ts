@@ -99,6 +99,51 @@ function detectStaticFormatFromBytes(
   return null;
 }
 
+const AUTO_OPTIMIZE_THRESHOLD_BYTES = 3.5 * 1024 * 1024;
+const AUTO_OPTIMIZE_MAX_EDGE = 1920;
+
+async function optimizeImageForPublicUpload(file: File): Promise<File> {
+  if (file.size <= AUTO_OPTIMIZE_THRESHOLD_BYTES) return file;
+  const isImage =
+    file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
+  if (!isImage || typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
+    return file;
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDim = Math.max(bitmap.width, bitmap.height);
+    const scale = maxDim > AUTO_OPTIMIZE_MAX_EDGE ? AUTO_OPTIMIZE_MAX_EDGE / maxDim : 1;
+    const targetW = Math.max(1, Math.round(bitmap.width * scale));
+    const targetH = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      return file;
+    }
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'anh_dinh_than';
+    for (const quality of [0.88, 0.78, 0.68]) {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', quality),
+      );
+      if (blob && blob.size > 0 && blob.size <= AUTO_OPTIMIZE_THRESHOLD_BYTES) {
+        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+      }
+      if (blob && blob.size > 0 && quality === 0.68 && blob.size < file.size) {
+        return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+      }
+    }
+    return file;
+  } catch {
+    return file;
+  }
+}
+
 export async function uploadStaffFile(
   file: File,
   zone: 'public' | 'internal' | 'archive',
@@ -115,15 +160,19 @@ export async function uploadStaffFile(
     if (file.size <= 0) {
       throw new Error('Tệp tải lên đang rỗng (0 byte).');
     }
-    if (file.size > GITHUB_PUBLIC_MAX_BYTES) {
-      throw new Error('Dung lượng tệp vượt quá giới hạn 5 MB cho kho hiển thị công khai GitHub Pages.');
-    }
 
     onProgress?.(10);
+    // Automatically optimize oversized mobile photos (>3.5 MB) preserving full frame & aspect ratio
+    const preparedFile = await optimizeImageForPublicUpload(file);
+
+    if (preparedFile.size > GITHUB_PUBLIC_MAX_BYTES) {
+      throw new Error('Dung lượng tệp vượt quá giới hạn 5 MB cho kho hiển thị công khai GitHub Pages. Vui lòng giảm dung lượng ảnh trước khi tải lên.');
+    }
+
     // Sniff real binary signature so renamed/extensionless mobile photos (e.g. Zalo/Messenger) upload cleanly
-    const headerBytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+    const headerBytes = new Uint8Array(await preparedFile.slice(0, 16).arrayBuffer());
     const detected = detectStaticFormatFromBytes(headerBytes);
-    const rawExt = getNormalizedExtension(file.name);
+    const rawExt = getNormalizedExtension(preparedFile.name);
     const rule = detected || GITHUB_PUBLIC_EXT_MIMES[rawExt];
     const effectiveExt = detected ? detected.ext : rawExt;
 
@@ -134,12 +183,12 @@ export async function uploadStaffFile(
     }
 
     onProgress?.(20);
-    const uniqueName = buildPublicUploadFileName(file.name, effectiveExt);
+    const uniqueName = buildPublicUploadFileName(preparedFile.name, effectiveExt);
     const targetPath = `public/uploads/${uniqueName}`;
     const githubAdapter = storageRegistry.require('github_pages');
     onProgress?.(40);
 
-    const fileRef = await githubAdapter.upload(file, {
+    const fileRef = await githubAdapter.upload(preparedFile, {
       fileName: uniqueName,
       mimeType: rule.mime,
       targetPath,
@@ -165,7 +214,7 @@ export async function uploadStaffFile(
       originalName: file.name,
       mediaKind: rule.mediaKind,
       mimeType: fileRef.mimeType || rule.mime,
-      sizeBytes: fileRef.sizeBytes || file.size,
+      sizeBytes: fileRef.sizeBytes || preparedFile.size,
     };
   }
 

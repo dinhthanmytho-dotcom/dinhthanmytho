@@ -1,169 +1,223 @@
-import React, { useState } from 'react';
-import { BookMarked, FileDown, Flame } from 'lucide-react';
-import type { DeityRecord } from '../../types.ts';
+import React, { useMemo, useState } from 'react';
+import { BookOpen, ExternalLink } from 'lucide-react';
+import type { DeityRecord, MediaItem } from '../../types.ts';
 import {
   DEITY_TYPE_LABELS,
   SOURCE_CLASSIFICATION_LABELS,
   VERIFICATION_LABELS,
 } from '../../types.ts';
+import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
+import { PageBanner } from '../../components/PageBanner.tsx';
 import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
 import { RichTextContent } from '../../components/RichTextContent.tsx';
 
+type DeityFilter = 'all' | DeityRecord['recordType'];
+
 export function DeityPage({
   records,
+  mediaItems,
   loading,
+  onSelectMedia,
   onNavigate,
 }: {
   records: DeityRecord[];
-  loading: boolean;
+  mediaItems: MediaItem[];
+  loading?: boolean;
+  onSelectMedia: (item: MediaItem, list?: MediaItem[]) => void;
   onNavigate: (path: string) => void;
 }) {
-  const [filterType, setFilterType] = useState<string>('all');
+  const [filter, setFilter] = useState<DeityFilter>('all');
 
-  const filtered =
-    filterType === 'all' ? records : records.filter((r) => r.recordType === filterType);
+  const deityMedia = useMemo(
+    () => mediaItems.filter((m) => m.category === 'than_tich'),
+    [mediaItems]
+  );
+
+  const filtered = useMemo(() => {
+    if (filter === 'all') return records;
+    return records.filter((r) => r.recordType === filter);
+  }, [records, filter]);
+
+  const filterTabs: Array<{ id: DeityFilter; label: string }> = [
+    { id: 'all', label: 'Tất cả' },
+    { id: 'doi_tuong_tho', label: 'Đối tượng thờ tự' },
+    { id: 'than_tich', label: 'Thần tích' },
+    { id: 'truyen_thuyet', label: 'Truyền thuyết' },
+    { id: 'khong_gian_tho', label: 'Không gian thờ tự' },
+    { id: 'nghi_thuc', label: 'Nghi thức' },
+  ];
 
   return (
-    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-10">
-      <SectionHeader
-        kicker="Tín ngưỡng & Nghi lễ"
-        title="Thần tích – Thờ tự"
-        subtitle="Phân tách minh bạch giữa tài liệu lịch sử đã được xác minh, truyền thuyết truyền khẩu và tư liệu đang tiếp tục nghiên cứu."
+    <div className="bg-[#F8F3EA]">
+      <PageBanner
+        kicker="Tín ngưỡng thờ Thành Hoàng Bổn Cảnh"
+        title="Thần tích & Không gian thờ tự"
+        subtitle="Tổng hợp hồ sơ đối tượng thờ tự, thần tích, truyền thuyết dân gian, không gian thờ tự và nghi thức hành lễ truyền thống."
+        breadcrumbs={[{ label: 'Thần tích & thờ tự' }]}
+        onNavigate={onNavigate}
+        backdropUrl={AUTHENTIC_TEMPLE_IMAGES.mainHall}
       />
 
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        <button
-          type="button"
-          onClick={() => setFilterType('all')}
-          className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
-            filterType === 'all'
-              ? 'bg-[#7D1F25] text-[#FBF8F0]'
-              : 'bg-[#F5EBD6] text-[#493326] hover:bg-[#D7B875]/40'
-          }`}
-        >
-          Tất cả ({records.length})
-        </button>
-        {(Object.keys(DEITY_TYPE_LABELS) as Array<DeityRecord['recordType']>).map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setFilterType(key)}
-            className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
-              filterType === key
-                ? 'bg-[#7D1F25] text-[#FBF8F0]'
-                : 'bg-[#F5EBD6] text-[#493326] hover:bg-[#D7B875]/40'
-            }`}
-          >
-            {DEITY_TYPE_LABELS[key]}
-          </button>
-        ))}
-      </div>
+      <section className="py-14 sm:py-20 bg-[#FFFFFF] border-b border-[#DFD3BF]">
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-8">
+          <div className="flex flex-wrap justify-center gap-2 mb-12">
+            {filterTabs.map((tab) => {
+              const count =
+                tab.id === 'all'
+                  ? records.length
+                  : records.filter((r) => r.recordType === tab.id).length;
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`px-4 py-2 text-xs font-medium rounded-sm border transition-colors ${
+                    active
+                      ? 'bg-[#5E1B16] border-[#5E1B16] text-[#FFFFFF]'
+                      : 'bg-[#F8F3EA] border-[#DFD3BF] text-[#2B1F19] hover:border-[#B88A3B]'
+                  }`}
+                >
+                  {tab.label}
+                  {count > 0 ? ` (${count})` : ''}
+                </button>
+              );
+            })}
+          </div>
 
-      {loading ? (
-        <div className="py-12 text-center text-sm text-[#493326]">Đang tải hồ sơ thờ tự...</div>
-      ) : filtered.length === 0 ? (
-        <div className="bg-[#F5EBD6]/60 border border-[#D7B875]/60 rounded-lg p-8 text-center max-w-2xl mx-auto space-y-3">
-          <Flame className="w-8 h-8 text-[#7D1F25] mx-auto" />
-          <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23]">
-            Hồ sơ Thần tích – Thờ tự đang được cập nhật
-          </h3>
-          <p className="text-sm text-[#493326] leading-relaxed">
-            Nội dung về đối tượng thờ tự, thần tích, truyền thuyết dân gian và nghi thức tế tự truyền thống tại Đình Thần Mỹ Thọ sẽ được Ban Tế tự thẩm định trước khi công bố.
-          </p>
-          <button
-            type="button"
-            onClick={() => onNavigate('/lien-he')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#7D1F25] text-[#FBF8F0] text-sm font-medium hover:bg-[#632027]"
-          >
-            Đóng góp tư liệu thờ tự
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-8">
-          {filtered.map((rec) => (
-            <article
-              key={rec.id}
-              className="bg-[#FFFFFF] border border-[#D7B875]/50 rounded-lg p-6 sm:p-8 space-y-5"
-            >
-              <div className="border-b border-[#D7B875]/35 pb-4 space-y-2">
-                <div className="text-xs text-[#493326]/80 flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-[#7D1F25]">{DEITY_TYPE_LABELS[rec.recordType]}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{SOURCE_CLASSIFICATION_LABELS[rec.sourceClassification]}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{VERIFICATION_LABELS[rec.verificationStatus]}</span>
-                </div>
-                <h3 className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#332A23]">
-                  {rec.title}
-                </h3>
-                {rec.deityName && (
-                  <p className="text-sm font-medium text-[#A77B38]">
-                    Đối tượng tôn thờ: {rec.deityName}
-                  </p>
-                )}
-              </div>
-
-              <RichTextContent
-                content={rec.content}
-                className="text-base text-[#332A23] leading-relaxed"
-              />
-
-              {rec.ritualNotes && (
-                <div className="bg-[#F5EBD6]/55 border border-[#D7B875]/50 rounded-md p-4">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[#7D1F25] mb-1.5">
-                    Ghi chú nghi thức truyền thống
-                  </h4>
-                  <RichTextContent
-                    content={rec.ritualNotes}
-                    className="text-sm text-[#493326] leading-relaxed"
-                  />
-                </div>
-              )}
-
-              {rec.imageUrls && rec.imageUrls.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-                  {rec.imageUrls.map((imgUrl, idx) => (
-                    <div
-                      key={`${rec.id}_img_${idx}`}
-                      className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center rounded-md border border-[#D7B875]/40"
-                    >
-                      <ResilientImage
-                        src={imgUrl}
-                        alt={`${rec.title} - ảnh ${idx + 1}`}
-                        className="w-full h-full object-contain"
-                        fallbackTitle={rec.title}
-                      />
+          {loading ? (
+            <p className="text-center text-sm text-[#624E42] py-10">Đang tải tư liệu thần tích...</p>
+          ) : filtered.length === 0 ? (
+            <div className="bg-[#F8F3EA] border border-[#DFD3BF] p-10 text-center rounded-sm space-y-2">
+              <BookOpen className="w-8 h-8 text-[#B88A3B] mx-auto" strokeWidth={1.5} />
+              <p className="font-serif-heritage text-xl text-[#5E1B16]">
+                Chưa có hồ sơ trong mục này
+              </p>
+              <p className="text-sm text-[#624E42]">
+                Tư liệu đang được Ban Quản lý tiếp tục nghiên cứu, biên tập và xác minh trước khi công bố.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {filtered.map((rec) => (
+                <article
+                  key={rec.id || rec.title}
+                  className="bg-[#F8F3EA] border border-[#DFD3BF] border-l-4 border-l-[#B88A3B] rounded-sm p-6 sm:p-8"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B88A3B]">
+                      {DEITY_TYPE_LABELS[rec.recordType]}
+                    </span>
+                    <div className="flex flex-wrap gap-2 text-[11px]">
+                      <span className="px-2.5 py-1 bg-[#FFFFFF] border border-[#DFD3BF] text-[#7A281E] rounded-sm">
+                        {SOURCE_CLASSIFICATION_LABELS[rec.sourceClassification]}
+                      </span>
+                      <span className="px-2.5 py-1 bg-[#FFFFFF] border border-[#DFD3BF] text-[#624E42] rounded-sm">
+                        {VERIFICATION_LABELS[rec.verificationStatus]}
+                      </span>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
 
-              {rec.attachmentUrls && rec.attachmentUrls.length > 0 && (
-                <div className="pt-1 flex flex-wrap gap-2">
-                  {rec.attachmentUrls.map((url, idx) => (
-                    <a
-                      key={`${rec.id}_att_${idx}`}
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#A77B38] bg-[#FBF8F0] hover:bg-[#F5EBD6] text-xs font-medium text-[#493326]"
-                    >
-                      <FileDown className="w-3.5 h-3.5 text-[#7D1F25]" />
-                      <span>Tài liệu đính kèm {idx + 1}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
+                  <h2 className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] leading-snug">
+                    {rec.title}
+                  </h2>
+                  {rec.deityName && (
+                    <p className="mt-1 text-sm font-medium text-[#7A281E]">
+                      Đối tượng thờ tự: {rec.deityName}
+                    </p>
+                  )}
 
-              {rec.source && (
-                <p className="text-xs text-[#493326]/75 flex items-center gap-1.5 pt-2 border-t border-[#D7B875]/30">
-                  <BookMarked className="w-3.5 h-3.5 text-[#A77B38]" />
-                  <span>Nguồn tư liệu: {rec.source}</span>
-                </p>
-              )}
-            </article>
-          ))}
+                  {rec.imageUrls && rec.imageUrls.length > 0 && (
+                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {rec.imageUrls.map((url, idx) => (
+                        <figure
+                          key={`${url}-${idx}`}
+                          className="bg-[#FFFFFF] border border-[#DFD3BF] p-2.5 rounded-sm flex items-center justify-center"
+                        >
+                          <ResilientImage
+                            src={url}
+                            alt={`${rec.title} - ảnh ${idx + 1}`}
+                            className="max-h-72 max-w-full object-contain"
+                          />
+                        </figure>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-5 text-[15px] text-[#2B1F19]/90 leading-[1.85]">
+                    <RichTextContent content={rec.content} />
+                  </div>
+
+                  {rec.ritualNotes && (
+                    <div className="mt-5 bg-[#FFFFFF] border border-[#DFD3BF] p-4 rounded-sm">
+                      <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-[#5E1B16] mb-1.5">
+                        Ghi chú nghi thức
+                      </h3>
+                      <p className="text-sm text-[#624E42] leading-relaxed whitespace-pre-line">
+                        {rec.ritualNotes}
+                      </p>
+                    </div>
+                  )}
+
+                  {(rec.source || (rec.attachmentUrls && rec.attachmentUrls.length > 0)) && (
+                    <div className="mt-5 pt-4 border-t border-[#DFD3BF] flex flex-wrap items-center justify-between gap-3 text-xs text-[#624E42]">
+                      {rec.source && (
+                        <span>
+                          <strong className="text-[#5E1B16]">Nguồn:</strong> {rec.source}
+                        </span>
+                      )}
+                      {rec.attachmentUrls && rec.attachmentUrls.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {rec.attachmentUrls.map((url, idx) => (
+                            <a
+                              key={`${url}-${idx}`}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FFFFFF] border border-[#DFD3BF] hover:border-[#B88A3B] text-[#5E1B16] rounded-sm"
+                            >
+                              <span>Tệp đính kèm {idx + 1}</span>
+                              <ExternalLink className="w-3 h-3 text-[#B88A3B]" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </div>
+      </section>
+
+      {deityMedia.length > 0 && (
+        <section className="py-16 bg-[#F8F3EA]">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+            <SectionHeader kicker="Tư liệu kèm theo" title="Hình ảnh & tài liệu thần tích" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {deityMedia.map((m) => (
+                <button
+                  key={m.id || m.mediaCode}
+                  type="button"
+                  onClick={() => onSelectMedia(m, deityMedia)}
+                  className="text-left bg-[#FFFFFF] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm overflow-hidden transition-colors"
+                >
+                  <div className="p-2.5 bg-[#F8F3EA] flex items-center justify-center h-44">
+                    <ResilientImage
+                      src={m.thumbnailUrl || m.fileUrl}
+                      alt={m.title}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  </div>
+                  <div className="p-3.5 border-t border-[#DFD3BF]">
+                    <p className="text-sm font-medium text-[#5E1B16] line-clamp-2">{m.title}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
       )}
     </div>
   );

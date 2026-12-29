@@ -1,7 +1,20 @@
-import React from 'react';
-import { ArrowRight, BookOpen, Calendar, ExternalLink, FileText, Landmark, MapPin, ScrollText, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  CalendarDays,
+  ChevronRight,
+  Clock,
+  FileText,
+  Image as ImageIcon,
+  MapPin,
+  Newspaper,
+  ScrollText,
+  Video,
+} from 'lucide-react';
 import type {
   Article,
+  DeityRecord,
   FestivalEvent,
   HistoryMilestone,
   MediaItem,
@@ -10,115 +23,171 @@ import type {
 } from '../../types.ts';
 import {
   ARTICLE_TYPE_LABELS,
-  MEDIA_CATEGORY_LABELS,
-  VERIFICATION_LABELS,
+  DEITY_TYPE_LABELS,
 } from '../../types.ts';
 import { AUTHENTIC_TEMPLE_IMAGES } from '../../lib/db.ts';
-import { formatDateOnlyVi } from '../../lib/errorMessages.ts';
 import { richTextToPlainText } from '../../lib/richText.ts';
-import { ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { LotusOrnament, ResilientImage, SectionHeader } from '../../components/HeritageMotifs.tsx';
+import { TabbedCategorySlideshow } from '../../components/CategorySlideshow.tsx';
 
 export function HomePage({
   settings,
   milestones,
+  deityRecords,
   festivals,
   articles,
   mediaItems,
   sacPhongList,
+  loading,
   onNavigate,
+  onSelectArticle,
+  onSelectEvent,
+  onSelectSacPhong,
   onSelectMedia,
 }: {
   settings: SiteSettings;
   milestones: HistoryMilestone[];
+  deityRecords: DeityRecord[];
   festivals: FestivalEvent[];
   articles: Article[];
   mediaItems: MediaItem[];
   sacPhongList: SacPhongRecord[];
+  loading?: boolean;
   onNavigate: (path: string) => void;
-  onSelectMedia: (item: MediaItem) => void;
+  onSelectArticle: (id: string) => void;
+  onSelectEvent: (id: string) => void;
+  onSelectSacPhong: (id: string) => void;
+  onSelectMedia: (item: MediaItem, list?: MediaItem[]) => void;
 }) {
-  const featuredMedia = mediaItems.filter((m) => m.isFeatured).slice(0, 6);
-  const displayMedia = featuredMedia.length > 0 ? featuredMedia : mediaItems.slice(0, 6);
+  const [eventFilter, setEventFilter] = useState<'all' | 'upcoming' | 'past'>('all');
+
+  const heroImage = settings.heroImageUrl || AUTHENTIC_TEMPLE_IMAGES.mainHall;
+  const featuredMilestones = milestones.slice(0, 5);
+  const featuredDeities = deityRecords.slice(0, 4);
+  const featuredSacPhong = sacPhongList.slice(0, 4);
+
+  const filteredFestivals = festivals.filter((f) => {
+    if (eventFilter === 'all') return true;
+    if (eventFilter === 'upcoming') return f.status === 'upcoming' || f.status === 'ongoing';
+    return f.status === 'past';
+  });
+  const displayFestivals = filteredFestivals.slice(0, 4);
+
+  const leadArticle = articles[0] || null;
+  const recentArticles = articles.slice(1, 5);
+
+  const featuredImages = mediaItems.filter((m) => m.mediaKind === 'image');
+  const videoCount = mediaItems.filter((m) => m.mediaKind === 'video').length;
+  const docCount = mediaItems.filter((m) => m.mediaKind === 'document').length;
 
   return (
-    <div>
-      {/* Hero Banner with authentic Đình Thần Mỹ Thọ photo */}
-      <section className="relative bg-[#332A23] text-[#FBF8F0] overflow-hidden">
-        <div className="absolute inset-0">
+    <div className="bg-[#F8F3EA]">
+      {/* 1.2 Hero Banner */}
+      <section className="relative bg-[#5E1B16] text-[#FFFFFF] overflow-hidden border-b-2 border-[#B88A3B]">
+        <div className="absolute inset-0 overflow-hidden">
           <img
-            src={settings.heroImageUrl || AUTHENTIC_TEMPLE_IMAGES.mainHall}
-            alt="Chánh điện Đình Thần Mỹ Thọ tại Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp"
-            className="w-full h-full object-cover object-center opacity-55"
+            src={heroImage}
+            alt={settings.siteName}
+            className="w-full h-full object-cover object-center animate-hero-slow-zoom opacity-55"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#332A23] via-[#332A23]/60 to-[#332A23]/30" />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-t from-[#5E1B16] via-[#5E1B16]/55 to-[#5E1B16]/35"
+          />
         </div>
 
-        <div className="relative max-w-[1280px] mx-auto px-4 sm:px-6 py-20 sm:py-28 lg:py-32">
-          <div className="max-w-3xl space-y-5">
-            <div className="flex items-center gap-2 text-xs sm:text-sm tracking-[0.16em] uppercase text-[#D7B875] font-medium">
-              <MapPin className="w-4 h-4 shrink-0" />
-              <span>{settings.address}</span>
+        <div className="relative max-w-[1280px] mx-auto px-4 sm:px-8 min-h-[72vh] sm:min-h-[78vh] flex flex-col justify-end py-16 sm:py-24">
+          <div className="max-w-3xl">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="h-px w-10 bg-[#B88A3B]" aria-hidden="true" />
+              <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#B88A3B]">
+                Di tích lịch sử – văn hóa và tín ngưỡng truyền thống
+              </p>
             </div>
 
-            <h1 className="font-serif-heritage text-4xl sm:text-5xl lg:text-6xl font-bold text-[#FBF8F0] leading-[1.12] text-balance">
+            <h1 className="font-serif-heritage text-4xl sm:text-5xl lg:text-[60px] font-semibold tracking-[0.03em] uppercase leading-[1.12] text-[#FFFFFF]">
               {settings.siteName}
             </h1>
 
-            <p className="text-sm sm:text-base font-semibold tracking-wide text-[#D7B875]">
-              {settings.slogan}
+            <p className="mt-5 text-base sm:text-lg text-[#F8F3EA]/90 leading-relaxed max-w-2xl">
+              {settings.slogan ||
+                'Không gian lưu giữ lịch sử đình làng Nam Bộ, tín ngưỡng thờ Thành Hoàng Bổn Cảnh, hệ thống sắc phong và sinh hoạt cộng đồng tại Đồng Tháp.'}
             </p>
 
-            <p className="text-base sm:text-lg text-[#F5EBD6]/95 leading-relaxed max-w-2xl">
-              Không gian sinh hoạt tín ngưỡng, lưu giữ ký ức khẩn hoang và truyền thống văn hóa đình làng Nam Bộ của cộng đồng nhân dân Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp.
-            </p>
-
-            <div className="pt-3 flex flex-wrap items-center gap-3.5">
+            <div className="mt-8 flex flex-wrap gap-3.5">
               <button
                 type="button"
                 onClick={() => onNavigate('/lich-su')}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] font-medium text-sm transition-colors border border-[#D7B875]/40"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-sm bg-[#B88A3B] hover:bg-[#9E732D] text-[#5E1B16] text-sm font-semibold transition-colors"
               >
-                <BookOpen className="w-4 h-4" />
-                <span>Xem lịch sử đình</span>
+                <span>Khám phá lịch sử</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('/thu-vien')}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#FBF8F0]/10 hover:bg-[#FBF8F0]/20 text-[#FBF8F0] font-medium text-sm transition-colors border border-[#D7B875]/60 backdrop-blur-xs"
+                onClick={() => onNavigate('/le-hoi')}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-sm border border-[#F8F3EA]/75 text-[#FFFFFF] hover:bg-[#FFFFFF]/10 text-sm font-medium transition-colors"
               >
-                <span>Khám phá thư viện tư liệu</span>
-                <ArrowRight className="w-4 h-4" />
+                <CalendarDays className="w-4 h-4 text-[#B88A3B]" />
+                <span>Tìm hiểu lễ hội</span>
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Khái quát & Cổng Tam Quan */}
-      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-center space-y-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7D1F25]">
-              Giới thiệu khái quát
-            </p>
-            <h2 className="font-serif-heritage text-3xl sm:text-4xl font-semibold text-[#332A23] text-balance">
-              Di sản tinh thần gắn kết bao thế hệ người dân Mỹ Thọ
-            </h2>
-            <p className="text-base text-[#493326] leading-relaxed">
-              Tọa lạc trên tuyến Quốc lộ 30 thuộc Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp, Đình Thần Mỹ Thọ là điểm tựa tâm linh trang nghiêm, nơi quy tụ bà con trong các dịp lễ Kỳ yên cầu quốc thái dân an, tri ân tiền hiền, hậu hiền có công khai khẩn đất phương Nam.
-            </p>
-            <p className="text-base text-[#493326] leading-relaxed">
-              Cổng thông tin và kho lưu trữ tư liệu số được xây dựng nhằm số hóa, bảo vệ nguyên trạng các hình ảnh kiến trúc, sắc phong, văn bản Hán Nôm, tư liệu lễ hội và tiếp nhận đóng góp quý báu từ cộng đồng.
+      {/* 1.3 Tổng quan di tích (2-column editorial) */}
+      <section className="py-16 sm:py-24 bg-[#FFFFFF] border-b border-[#DFD3BF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+          <div className="lg:col-span-6 space-y-6">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#B88A3B] mb-2.5">
+                Giới thiệu tổng quan
+              </p>
+              <h2 className="font-serif-heritage text-3xl sm:text-4xl font-semibold text-[#5E1B16] leading-[1.2]">
+                Nơi kết nối cội nguồn và đời sống văn hóa Nam Bộ
+              </h2>
+              <div className="mt-4 flex items-center gap-3">
+                <span className="h-px w-10 bg-[#B88A3B]" />
+                <LotusOrnament className="w-6 h-4 text-[#B88A3B]" />
+              </div>
+            </div>
+
+            <p className="text-[15px] sm:text-base text-[#2B1F19]/90 leading-[1.75]">
+              {settings.seoDescription ||
+                'Đình Thần Mỹ Thọ là thiết chế văn hóa – tín ngưỡng truyền thống gắn bó lâu đời với cộng đồng cư dân địa phương, lưu giữ nhiều giá trị về lịch sử khai khẩn, kiến trúc đình làng, sắc phong và lễ hội cổ truyền.'}
             </p>
 
-            <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-[#D7B875]/40">
-              <div className="pt-3">
-                <p className="text-xs uppercase tracking-wider text-[#A77B38] font-semibold">Vị trí di tích</p>
-                <p className="text-sm text-[#332A23] mt-1">{settings.address}</p>
+            <div className="flex items-start gap-2.5 text-sm text-[#624E42] border-l-2 border-[#B88A3B] pl-4 py-1">
+              <MapPin className="w-4 h-4 text-[#B88A3B] shrink-0 mt-0.5" />
+              <span>{settings.address}</span>
+            </div>
+
+            {/* Real archive counts (no fake stats) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-[#DFD3BF]">
+              <div>
+                <p className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] tabular-nums">
+                  {milestones.length}
+                </p>
+                <p className="text-xs text-[#624E42] mt-0.5">Mốc lịch sử</p>
               </div>
-              <div className="pt-3">
-                <p className="text-xs uppercase tracking-wider text-[#A77B38] font-semibold">Vai trò cộng đồng</p>
-                <p className="text-sm text-[#332A23] mt-1">Tín ngưỡng dân gian · Lễ hội truyền thống · Giáo dục cội nguồn</p>
+              <div>
+                <p className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] tabular-nums">
+                  {sacPhongList.length}
+                </p>
+                <p className="text-xs text-[#624E42] mt-0.5">Sắc phong &amp; tư liệu</p>
+              </div>
+              <div>
+                <p className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] tabular-nums">
+                  {festivals.length}
+                </p>
+                <p className="text-xs text-[#624E42] mt-0.5">Lễ hội &amp; sự kiện</p>
+              </div>
+              <div>
+                <p className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] tabular-nums">
+                  {mediaItems.length}
+                </p>
+                <p className="text-xs text-[#624E42] mt-0.5">Tư liệu số hóa</p>
               </div>
             </div>
 
@@ -126,435 +195,489 @@ export function HomePage({
               <button
                 type="button"
                 onClick={() => onNavigate('/gioi-thieu')}
-                className="inline-flex items-center gap-2 text-sm font-semibold text-[#7D1F25] hover:text-[#632027]"
+                className="inline-flex items-center gap-2 text-sm font-semibold text-[#5E1B16] hover:text-[#7A281E] border-b border-[#B88A3B] pb-1 transition-colors"
               >
-                <span>Tìm hiểu chi tiết, Ban Tế tự &amp; Mạnh thường quân</span>
-                <ArrowRight className="w-4 h-4" />
+                <span>Xem giới thiệu chi tiết</span>
+                <ChevronRight className="w-4 h-4 text-[#B88A3B]" />
               </button>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <figure className="h-full flex flex-col bg-[#F5EBD6] border border-[#D7B875]/60 rounded-lg overflow-hidden">
-              <div className="flex-1 flex items-center justify-center p-2 bg-[#F5EBD6]">
-                <img
+            <figure className="bg-[#F8F3EA] border border-[#DFD3BF] p-3 sm:p-4 rounded-sm">
+              <div className="bg-[#FFFFFF] border border-[#DFD3BF]/70 flex items-center justify-center">
+                <ResilientImage
                   src={AUTHENTIC_TEMPLE_IMAGES.gate}
-                  alt="Cổng Tam Quan Đình Thần Mỹ Thọ với đôi câu đối Hán Nôm và Đông Môn - Tây Môn"
-                  className="w-full h-auto max-h-[460px] object-contain rounded"
+                  alt={`Cổng ${settings.siteName}`}
+                  className="w-full max-h-[420px] object-contain"
                 />
               </div>
-              <figcaption className="px-4 py-3 text-xs text-[#493326] italic border-t border-[#D7B875]/40 bg-[#FBF8F0]">
-                Ảnh thực tế Cổng Tam Quan Đình Thần Mỹ Thọ tại Quốc lộ 30, Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp.
+              <figcaption className="mt-3 text-xs text-[#624E42] text-center italic">
+                Không gian kiến trúc {settings.siteName} – tư liệu hình ảnh thực tế của di tích
               </figcaption>
             </figure>
           </div>
         </div>
       </section>
 
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6"><div className="heritage-divider" /></div>
+      {/* 1.4 Dòng thời gian lịch sử */}
+      <section className="py-16 sm:py-24 bg-[#F8F3EA] border-b border-[#DFD3BF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Lịch sử hình thành"
+            title="Dòng chảy lịch sử qua các thời kỳ"
+            subtitle="Các dấu mốc hình thành, tu bổ và gìn giữ di tích Đình Thần Mỹ Thọ theo tư liệu đã công bố."
+          />
 
-      {/* Lịch sử hình thành */}
-      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16">
-        <SectionHeader
-          kicker="Dòng thời gian di sản"
-          title="Lịch sử hình thành & phát triển"
-          subtitle="Các mốc lịch sử được Ban Quản lý đối chiếu từ tư liệu lưu trữ, bia ký và nhân chứng địa phương."
-        />
+          {loading ? (
+            <p className="text-center text-sm text-[#624E42]">Đang tải các mốc lịch sử...</p>
+          ) : featuredMilestones.length === 0 ? (
+            <div className="max-w-xl mx-auto bg-[#FFFFFF] border border-[#DFD3BF] p-8 text-center rounded-sm">
+              <p className="text-sm text-[#624E42]">
+                Các mốc lịch sử chi tiết đang được Ban Quản lý cập nhật và xác minh.
+              </p>
+            </div>
+          ) : (
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                className="hidden md:block absolute left-1/2 top-0 bottom-0 w-px bg-[#B88A3B]/60 -translate-x-1/2"
+              />
+              <div className="space-y-8 md:space-y-10">
+                {featuredMilestones.map((m, idx) => {
+                  const isLeft = idx % 2 === 0;
+                  return (
+                    <div
+                      key={m.id || `${m.yearSort}-${idx}`}
+                      className="relative grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-12 items-start"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="hidden md:block absolute left-1/2 top-5 w-3.5 h-3.5 rounded-full bg-[#5E1B16] border-2 border-[#B88A3B] -translate-x-1/2 z-10"
+                      />
+                      <div className={isLeft ? 'md:text-right md:pr-4' : 'md:col-start-2 md:pl-4'}>
+                        <article className="bg-[#FFFFFF] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm p-5 sm:p-6 transition-colors">
+                          <span className="inline-block text-[11px] font-semibold uppercase tracking-[0.18em] text-[#B88A3B] mb-1.5 tabular-nums">
+                            {m.periodLabel || m.yearSort}
+                          </span>
+                          <h3 className="font-serif-heritage text-xl font-semibold text-[#5E1B16] leading-snug">
+                            {m.title}
+                          </h3>
+                          <p className="mt-2.5 text-sm text-[#624E42] leading-relaxed line-clamp-3">
+                            {richTextToPlainText(m.content)}
+                          </p>
+                        </article>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-        {milestones.length === 0 ? (
-          <div className="bg-[#F5EBD6]/55 border border-[#D7B875]/50 rounded-lg p-8 text-center max-w-2xl mx-auto">
-            <Landmark className="w-8 h-8 text-[#7D1F25]/70 mx-auto mb-3" />
-            <p className="text-sm text-[#493326] leading-relaxed">
-              Các mốc lịch sử chi tiết của Đình Thần Mỹ Thọ đang được Ban Quản lý tiếp tục sưu tầm, đối chiếu và cập nhật vào cơ sở dữ liệu chính thức.
-            </p>
+          <div className="mt-12 text-center">
             <button
               type="button"
               onClick={() => onNavigate('/lich-su')}
-              className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-[#7D1F25] hover:underline"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-sm bg-[#5E1B16] hover:bg-[#7A281E] text-[#FFFFFF] text-sm font-medium transition-colors"
             >
-              <span>Xem trang Dòng thời gian lịch sử</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>Xem toàn bộ lịch sử đình</span>
+              <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
             </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {milestones.slice(0, 3).map((m) => (
-              <article
-                key={m.id}
-                className="bg-[#FFFFFF] border border-[#D7B875]/45 rounded-lg overflow-hidden flex flex-col"
-              >
-                {m.imageUrl && (
-                  <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
-                    <ResilientImage
-                      src={m.imageUrl}
-                      alt={m.title}
-                      className="w-full h-full object-contain"
-                      fallbackTitle={m.title}
-                    />
-                  </div>
-                )}
-                <div className="p-5 flex-1 flex flex-col">
-                  <div className="text-xs text-[#7D1F25] font-medium mb-1.5">
-                    <span>{m.periodLabel}</span>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span className="text-[#493326]/75">{VERIFICATION_LABELS[m.verificationStatus]}</span>
-                  </div>
-                  <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23] mb-2">
-                    {m.title}
-                  </h3>
-                  <p className="text-sm text-[#493326]/90 line-clamp-3 leading-relaxed flex-1">
-                    {m.content}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        <div className="text-center mt-8">
-          <button
-            type="button"
-            onClick={() => onNavigate('/lich-su')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md border border-[#7D1F25] text-[#7D1F25] hover:bg-[#7D1F25] hover:text-[#FBF8F0] text-sm font-medium transition-colors"
-          >
-            <span>Xem toàn bộ dòng thời gian</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
         </div>
       </section>
 
-      {/* Lễ hội truyền thống & Tư liệu văn hóa */}
-      <section className="bg-[#F5EBD6]/60 border-y border-[#D7B875]/40 py-16">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10">
-          <div className="lg:col-span-6 space-y-5">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7D1F25]">
-                Sinh hoạt tín ngưỡng
-              </p>
-              <h2 className="font-serif-heritage text-3xl font-semibold text-[#332A23] mt-1">
-                Lễ hội truyền thống
-              </h2>
-            </div>
+      {/* 1.5 Thần tích & Thờ tự */}
+      <section className="py-16 sm:py-24 bg-[#FFFFFF] border-b border-[#DFD3BF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Tín ngưỡng truyền thống"
+            title="Thần tích & Không gian thờ tự"
+            subtitle="Tìm hiểu đối tượng thờ tự, thần tích, truyền thuyết và nghi thức hành lễ tại Đình Thần Mỹ Thọ."
+          />
 
-            {festivals.length === 0 ? (
-              <div className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg p-6">
-                <Calendar className="w-6 h-6 text-[#A77B38] mb-2" />
-                <p className="text-sm text-[#493326] leading-relaxed">
-                  Lịch tổ chức lễ hội Kỳ yên và các sự kiện văn hóa hàng năm đang được Ban Quản lý cập nhật trên hệ thống.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {festivals.slice(0, 3).map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg p-4 flex items-start gap-4"
+          {loading ? (
+            <p className="text-center text-sm text-[#624E42]">Đang tải hồ sơ thần tích...</p>
+          ) : featuredDeities.length === 0 ? (
+            <div className="max-w-xl mx-auto bg-[#F8F3EA] border border-[#DFD3BF] p-8 text-center rounded-sm">
+              <BookOpen className="w-8 h-8 text-[#B88A3B] mx-auto mb-3" strokeWidth={1.5} />
+              <p className="text-sm text-[#624E42]">
+                Hồ sơ thần tích và nghi thức thờ tự đang được biên tập và chuẩn hóa để công bố.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {featuredDeities.map((item) => (
+                <article
+                  key={item.id || item.title}
+                  className="bg-[#F8F3EA] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm p-6 flex flex-col justify-between transition-colors"
+                >
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B88A3B] mb-2">
+                      {DEITY_TYPE_LABELS[item.recordType]}
+                    </p>
+                    <h3 className="font-serif-heritage text-lg font-semibold text-[#5E1B16] leading-snug">
+                      {item.title}
+                    </h3>
+                    {item.deityName && (
+                      <p className="text-xs text-[#7A281E] font-medium mt-1">{item.deityName}</p>
+                    )}
+                    <p className="mt-3 text-sm text-[#624E42] leading-relaxed line-clamp-3">
+                      {richTextToPlainText(item.content)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/than-tich-tho-tu')}
+                    className="mt-5 inline-flex items-center gap-1 text-xs font-semibold text-[#5E1B16] hover:text-[#7A281E]"
                   >
-                    <div className="w-16 shrink-0 text-center py-2 px-1 rounded bg-[#7D1F25] text-[#FBF8F0]">
-                      <span className="block text-xs opacity-85">Năm</span>
-                      <span className="font-serif-heritage text-base font-bold tabular-nums">{ev.year}</span>
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs text-[#7D1F25] font-medium">
-                        {formatDateOnlyVi(ev.eventDate)}
-                        {ev.lunarDate ? ` · ${ev.lunarDate}` : ''}
+                    <span>Đọc chi tiết</span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[#B88A3B]" />
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-10 text-center">
+            <button
+              type="button"
+              onClick={() => onNavigate('/than-tich-tho-tu')}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#5E1B16] hover:text-[#7A281E] border-b border-[#B88A3B] pb-1 transition-colors"
+            >
+              <span>Khám phá chuyên mục Thần tích &amp; thờ tự</span>
+              <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.6 Sắc phong & Tư liệu cổ */}
+      <section className="py-16 sm:py-24 bg-[#5E1B16] text-[#F8F3EA] border-b-2 border-[#B88A3B]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            dark
+            kicker="Kho lưu trữ di sản số"
+            title="Sắc phong & Tư liệu cổ"
+            subtitle="Các bản sắc phong, văn bản Hán Nôm, bia ký và hồ sơ cổ được số hóa nhằm phục vụ bảo tồn và nghiên cứu."
+          />
+
+          {loading ? (
+            <p className="text-center text-sm text-[#F8F3EA]/75">Đang tải danh mục sắc phong...</p>
+          ) : featuredSacPhong.length === 0 ? (
+            <div className="max-w-xl mx-auto border border-[#B88A3B]/40 bg-[#7A281E]/50 p-8 text-center rounded-sm">
+              <ScrollText className="w-8 h-8 text-[#B88A3B] mx-auto mb-3" strokeWidth={1.5} />
+              <p className="text-sm text-[#F8F3EA]/85">
+                Hồ sơ sắc phong và tư liệu cổ đang trong quá trình số hóa và xác minh thông tin.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {featuredSacPhong.map((sp) => (
+                <article
+                  key={sp.id || sp.docCode}
+                  className="bg-[#7A281E] border border-[#B88A3B]/35 hover:border-[#B88A3B] rounded-sm overflow-hidden flex flex-col transition-colors"
+                >
+                  <div className="bg-[#43120E] p-3 flex items-center justify-center h-48">
+                    {sp.originalImageUrl ? (
+                      <ResilientImage
+                        src={sp.originalImageUrl}
+                        alt={sp.title}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <ScrollText className="w-10 h-10 text-[#B88A3B]/70" strokeWidth={1.3} />
+                    )}
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B88A3B] mb-1.5">
+                        {sp.dynasty || sp.era || 'Tư liệu cổ'}
                       </p>
-                      <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-0.5">
+                      <h3 className="font-serif-heritage text-base font-semibold text-[#FFFFFF] leading-snug line-clamp-2">
+                        {sp.title}
+                      </h3>
+                      {sp.description && (
+                        <p className="mt-2 text-xs text-[#F8F3EA]/75 line-clamp-2 leading-relaxed">
+                          {richTextToPlainText(sp.description)}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => (sp.id ? onSelectSacPhong(sp.id) : onNavigate('/sac-phong-tu-lieu'))}
+                      className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#B88A3B] hover:text-[#FFFFFF] transition-colors"
+                    >
+                      <span>Xem tư liệu</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-10 text-center">
+            <button
+              type="button"
+              onClick={() => onNavigate('/sac-phong-tu-lieu')}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-sm bg-[#B88A3B] hover:bg-[#9E732D] text-[#5E1B16] text-sm font-semibold transition-colors"
+            >
+              <span>Mở kho Sắc phong &amp; Tư liệu cổ</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 1.7 Lễ hội & Sự kiện */}
+      <section className="py-16 sm:py-24 bg-[#F8F3EA] border-b border-[#DFD3BF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Sinh hoạt tín ngưỡng"
+            title="Lễ hội & Sự kiện truyền thống"
+            subtitle="Theo dõi lịch tổ chức các kỳ lễ, nghi thức và hoạt động cộng đồng tại Đình Thần Mỹ Thọ."
+          />
+
+          <div className="flex flex-wrap justify-center gap-2 mb-10">
+            {[
+              { id: 'all' as const, label: 'Tất cả sự kiện' },
+              { id: 'upcoming' as const, label: 'Sắp diễn ra' },
+              { id: 'past' as const, label: 'Đã tổ chức' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setEventFilter(tab.id)}
+                className={`px-4 py-2 text-xs font-medium rounded-sm border transition-colors ${
+                  eventFilter === tab.id
+                    ? 'bg-[#5E1B16] border-[#5E1B16] text-[#FFFFFF]'
+                    : 'bg-[#FFFFFF] border-[#DFD3BF] text-[#2B1F19] hover:border-[#B88A3B]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {displayFestivals.length === 0 ? (
+            <div className="max-w-xl mx-auto bg-[#FFFFFF] border border-[#DFD3BF] p-8 text-center rounded-sm">
+              <p className="text-sm text-[#624E42]">
+                Chưa có sự kiện nào trong mục này được công bố.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {displayFestivals.map((ev) => (
+                <article
+                  key={ev.id || ev.title}
+                  className="bg-[#FFFFFF] border border-[#DFD3BF] hover:border-[#B88A3B] rounded-sm overflow-hidden flex flex-col sm:flex-row transition-colors"
+                >
+                  {ev.coverImageUrl && (
+                    <div className="sm:w-44 bg-[#F8F3EA] p-2 flex items-center justify-center shrink-0 border-b sm:border-b-0 sm:border-r border-[#DFD3BF]">
+                      <ResilientImage
+                        src={ev.coverImageUrl}
+                        alt={ev.title}
+                        className="max-h-40 max-w-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B88A3B] mb-1.5">
+                        <span>{ev.status === 'upcoming' ? 'Sắp diễn ra' : ev.status === 'ongoing' ? 'Đang diễn ra' : 'Đã tổ chức'}</span>
+                        {ev.lunarDate && <span className="text-[#624E42]">· {ev.lunarDate}</span>}
+                      </div>
+                      <h3 className="font-serif-heritage text-xl font-semibold text-[#5E1B16] leading-snug">
                         {ev.title}
                       </h3>
-                      <p className="text-xs text-[#493326]/80 mt-1">{ev.location}</p>
+                      <div className="mt-2.5 space-y-1 text-xs text-[#624E42]">
+                        <p className="inline-flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[#B88A3B]" />
+                          <span>{ev.eventDate}{ev.timeRange ? ` (${ev.timeRange})` : ''}</span>
+                        </p>
+                        <p className="flex items-start gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#B88A3B] shrink-0 mt-0.5" />
+                          <span>{ev.location}</span>
+                        </p>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => (ev.id ? onSelectEvent(ev.id) : onNavigate('/le-hoi'))}
+                      className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#5E1B16] hover:text-[#7A281E]"
+                    >
+                      <span>Xem chi tiết lễ hội</span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[#B88A3B]" />
+                    </button>
                   </div>
-                ))}
-              </div>
-            )}
+                </article>
+              ))}
+            </div>
+          )}
 
+          <div className="mt-10 text-center">
             <button
               type="button"
               onClick={() => onNavigate('/le-hoi')}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-[#7D1F25] hover:underline"
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#5E1B16] hover:text-[#7A281E] border-b border-[#B88A3B] pb-1"
             >
-              <span>Xem lịch lễ hội &amp; sự kiện qua các năm</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="lg:col-span-6 space-y-5">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7D1F25]">
-                Di sản Hán Nôm &amp; Bảo tồn
-              </p>
-              <h2 className="font-serif-heritage text-3xl font-semibold text-[#332A23] mt-1">
-                Sắc phong &amp; Tư liệu văn hóa
-              </h2>
-            </div>
-
-            {sacPhongList.length === 0 ? (
-              <div className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg p-6">
-                <ScrollText className="w-6 h-6 text-[#A77B38] mb-2" />
-                <p className="text-sm text-[#493326] leading-relaxed">
-                  Hồ sơ sắc phong, hoành phi, câu đối Hán Nôm và bản dịch tiếng Việt đang được kiểm kê, số hóa và thẩm định nguyên bản.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {sacPhongList.slice(0, 3).map((sp) => (
-                  <div
-                    key={sp.id}
-                    className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg p-4"
-                  >
-                    <p className="text-xs font-medium text-[#A77B38]">
-                      {sp.dynasty || sp.era || 'Đang cập nhật niên đại'} · {VERIFICATION_LABELS[sp.verificationStatus]}
-                    </p>
-                    <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-1">
-                      {sp.title}
-                    </h3>
-                    {sp.description && (
-                      <p className="text-sm text-[#493326]/85 line-clamp-2 mt-1">{richTextToPlainText(sp.description)}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/sac-phong')}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-[#7D1F25] hover:underline"
-            >
-              <span>Tra cứu sắc phong &amp; văn bản Hán Nôm</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>Xem tất cả lễ hội &amp; sự kiện</span>
+              <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* Tin tức và hoạt động */}
-      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7D1F25]">
-              Cập nhật mới nhất
-            </p>
-            <h2 className="font-serif-heritage text-3xl font-semibold text-[#332A23] mt-1">
-              Tin tức &amp; Hoạt động
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('/tin-tuc')}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#7D1F25] hover:underline"
-          >
-            <span>Xem tất cả bài viết</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
+      {/* 1.8 Tin tức & Hoạt động */}
+      <section className="py-16 sm:py-24 bg-[#FFFFFF] border-b border-[#DFD3BF]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Cập nhật từ Ban Tế Tự"
+            title="Tin tức & Hoạt động"
+            subtitle="Thông báo, tin tức tu bổ, hoạt động văn hóa và sinh hoạt cộng đồng mới nhất."
+          />
 
-        {articles.length === 0 ? (
-          <div className="bg-[#F5EBD6]/45 border border-[#D7B875]/45 rounded-lg p-8 text-center">
-            <FileText className="w-7 h-7 text-[#7D1F25]/70 mx-auto mb-2" />
-            <p className="text-sm text-[#493326]">
-              Hiện chưa có bài viết nào được xuất bản. Ban Quản lý sẽ cập nhật thông báo và tin tức hoạt động tại đây.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {articles.slice(0, 3).map((art) => (
-              <article
-                key={art.id}
-                onClick={() => onNavigate('/tin-tuc')}
-                className="cursor-pointer bg-[#FFFFFF] border border-[#D7B875]/45 rounded-lg overflow-hidden hover:border-[#7D1F25]/50 transition-colors flex flex-col"
-              >
-                {art.coverImageUrl && (
-                  <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
+          {!leadArticle ? (
+            <div className="max-w-xl mx-auto bg-[#F8F3EA] border border-[#DFD3BF] p-8 text-center rounded-sm">
+              <Newspaper className="w-8 h-8 text-[#B88A3B] mx-auto mb-3" strokeWidth={1.5} />
+              <p className="text-sm text-[#624E42]">Chưa có bài viết tin tức nào được xuất bản.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              <article className="lg:col-span-7 bg-[#F8F3EA] border border-[#DFD3BF] rounded-sm overflow-hidden flex flex-col">
+                {leadArticle.coverImageUrl && (
+                  <div className="bg-[#FFFFFF] border-b border-[#DFD3BF] p-3 flex items-center justify-center h-72 sm:h-80">
                     <ResilientImage
-                      src={art.coverImageUrl}
-                      alt={art.title}
-                      className="w-full h-full object-contain"
-                      fallbackTitle={art.title}
+                      src={leadArticle.coverImageUrl}
+                      alt={leadArticle.title}
+                      className="max-h-full max-w-full object-contain"
                     />
                   </div>
                 )}
-                <div className="p-5 flex-1 flex flex-col">
-                  <div className="text-xs text-[#493326]/75 mb-1.5">
-                    <span className="text-[#7D1F25] font-medium">{ARTICLE_TYPE_LABELS[art.articleType]}</span>
-                    {art.publishedDate && (
-                      <>
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        <span>{formatDateOnlyVi(art.publishedDate)}</span>
-                      </>
-                    )}
-                  </div>
-                  <h3 className="font-serif-heritage text-xl font-semibold text-[#332A23] mb-2">
-                    {art.title}
-                  </h3>
-                  <p className="text-sm text-[#493326]/85 line-clamp-3 leading-relaxed">
-                    {art.summary || richTextToPlainText(art.content)}
-                  </p>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Thư viện tư liệu nổi bật */}
-      <section className="bg-[#F5EBD6]/45 border-t border-[#D7B875]/40 py-16">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6">
-          <SectionHeader
-            kicker="Kho lưu trữ số"
-            title="Thư viện tư liệu nổi bật"
-            subtitle="Hình ảnh kiến trúc, lễ hội, video và tài liệu lịch sử được Ban Quản lý cho phép công khai."
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {displayMedia.length > 0 ? (
-              displayMedia.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectMedia(item)}
-                  className="text-left group bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg overflow-hidden hover:border-[#7D1F25] transition-colors"
-                >
-                  <div className="aspect-[4/3] bg-[#F5EBD6]/60 p-1.5 flex items-center justify-center overflow-hidden border-b border-[#D7B875]/30">
-                    <ResilientImage
-                      src={item.thumbnailUrl || (item.mediaKind === 'image' ? item.fileUrl : undefined)}
-                      alt={item.title}
-                      className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-200"
-                      fallbackTitle={item.title}
-                    />
-                  </div>
-                  <div className="p-4">
-                    <p className="text-xs text-[#7D1F25] font-medium">
-                      {MEDIA_CATEGORY_LABELS[item.category]}
+                <div className="p-6 sm:p-8 flex-1 flex flex-col justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B88A3B] mb-2">
+                      <span>{ARTICLE_TYPE_LABELS[leadArticle.articleType]}</span>
+                      {leadArticle.publishedDate && (
+                        <span className="text-[#624E42]">· {leadArticle.publishedDate}</span>
+                      )}
+                    </div>
+                    <h3 className="font-serif-heritage text-2xl sm:text-3xl font-semibold text-[#5E1B16] leading-snug">
+                      {leadArticle.title}
+                    </h3>
+                    <p className="mt-3 text-sm sm:text-[15px] text-[#624E42] leading-relaxed line-clamp-3">
+                      {leadArticle.summary || richTextToPlainText(leadArticle.content)}
                     </p>
-                    <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-1 line-clamp-1">
-                      {item.title}
-                    </h3>
-                    {item.location && (
-                      <p className="text-xs text-[#493326]/75 mt-1 truncate">{item.location}</p>
-                    )}
                   </div>
-                </button>
-              ))
-            ) : (
-              <>
-                <div className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg overflow-hidden">
-                  <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
-                    <img
-                      src={AUTHENTIC_TEMPLE_IMAGES.mainHall}
-                      alt="Chánh điện Đình Thần Mỹ Thọ"
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <div className="p-4">
-                    <p className="text-xs text-[#7D1F25] font-medium">Ảnh tư liệu thực tế</p>
-                    <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-1">
-                      Chánh điện Đình Thần Mỹ Thọ
-                    </h3>
-                  </div>
-                </div>
-                <div className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg overflow-hidden">
-                  <div className="aspect-[4/3] bg-[#F5EBD6]/55 p-1.5 flex items-center justify-center border-b border-[#D7B875]/30">
-                    <img
-                      src={AUTHENTIC_TEMPLE_IMAGES.gate}
-                      alt="Cổng Tam Quan Đình Thần Mỹ Thọ"
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                  <div className="p-4">
-                    <p className="text-xs text-[#7D1F25] font-medium">Ảnh tư liệu thực tế</p>
-                    <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23] mt-1">
-                      Cổng Tam Quan Đình Thần Mỹ Thọ
-                    </h3>
-                  </div>
-                </div>
-                <div className="bg-[#FBF8F0] border border-[#D7B875]/50 rounded-lg p-6 flex flex-col justify-center items-center text-center">
-                  <Users className="w-8 h-8 text-[#7D1F25] mb-3" />
-                  <h3 className="font-serif-heritage text-lg font-semibold text-[#332A23]">
-                    Chung tay góp tư liệu quý
-                  </h3>
-                  <p className="text-xs text-[#493326]/85 mt-2 leading-relaxed">
-                    Quý vị có ảnh cũ, video lễ hội hoặc gia phả liên quan đến đình có thể gửi trực tuyến cho Ban Quản lý.
-                  </p>
                   <button
                     type="button"
-                    onClick={() => onNavigate('/lien-he')}
-                    className="mt-4 px-4 py-2 rounded-md bg-[#7D1F25] text-[#FBF8F0] text-xs font-medium hover:bg-[#632027]"
+                    onClick={() => (leadArticle.id ? onSelectArticle(leadArticle.id) : onNavigate('/tin-tuc'))}
+                    className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-[#5E1B16] hover:text-[#7A281E]"
                   >
-                    Gửi tư liệu ngay
+                    <span>Đọc bài viết</span>
+                    <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
                   </button>
                 </div>
-              </>
-            )}
-          </div>
+              </article>
 
-          <div className="text-center mt-8">
+              <div className="lg:col-span-5 divide-y divide-[#DFD3BF] border-y border-[#DFD3BF] self-start">
+                {recentArticles.length === 0 ? (
+                  <p className="py-6 text-sm text-[#624E42]">Chưa có thêm bài viết khác.</p>
+                ) : (
+                  recentArticles.map((art) => (
+                    <article key={art.id || art.slug} className="py-5 first:pt-4 last:pb-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B88A3B]">
+                        {ARTICLE_TYPE_LABELS[art.articleType]}
+                        {art.publishedDate ? ` · ${art.publishedDate}` : ''}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => (art.id ? onSelectArticle(art.id) : onNavigate('/tin-tuc'))}
+                        className="mt-1.5 text-left font-serif-heritage text-lg font-semibold text-[#5E1B16] hover:text-[#7A281E] leading-snug block"
+                      >
+                        {art.title}
+                      </button>
+                      {(art.summary || art.content) && (
+                        <p className="mt-1.5 text-xs text-[#624E42] line-clamp-2 leading-relaxed">
+                          {art.summary || richTextToPlainText(art.content)}
+                        </p>
+                      )}
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-10 text-center">
             <button
               type="button"
-              onClick={() => onNavigate('/thu-vien')}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-[#7D1F25] text-[#FBF8F0] hover:bg-[#632027] text-sm font-medium transition-colors"
+              onClick={() => onNavigate('/tin-tuc')}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-[#5E1B16] hover:text-[#7A281E] border-b border-[#B88A3B] pb-1"
             >
-              <span>Mở toàn bộ Thư viện tư liệu số</span>
-              <ArrowRight className="w-4 h-4" />
+              <span>Xem toàn bộ tin tức hoạt động</span>
+              <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* Bản đồ chỉ đường trực tiếp */}
-      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-5 space-y-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7D1F25]">
-              Vị trí &amp; Chỉ đường
-            </p>
-            <h2 className="font-serif-heritage text-3xl font-semibold text-[#332A23]">
-              Đường đến {settings.siteName}
-            </h2>
-            <p className="text-sm text-[#493326]/90 leading-relaxed flex items-start gap-2">
-              <MapPin className="w-4 h-4 text-[#7D1F25] shrink-0 mt-1" />
-              <span>{settings.address}</span>
-            </p>
-            <p className="text-sm text-[#493326]/85 leading-relaxed">
-              Đình tọa lạc ngay tuyến Quốc lộ 30, thuận tiện cho bà con và khách thập phương về chiêm bái, tham dự các mùa lễ hội truyền thống.
-            </p>
-            <div className="flex flex-wrap gap-3 pt-1">
-              <a
-                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                  settings.address || 'Đình Thần Mỹ Thọ, Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp',
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-[#7D1F25] hover:bg-[#632027] text-[#FBF8F0] text-xs font-semibold transition-colors"
-              >
-                <MapPin className="w-4 h-4" />
-                <span>Mở chỉ đường trên Google Maps</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                onClick={() => onNavigate('/lien-he')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md border border-[#A77B38] text-[#493326] hover:bg-[#F5EBD6] text-xs font-semibold transition-colors"
-              >
-                <span>Liên hệ &amp; Gửi tư liệu</span>
-              </button>
+      {/* 1.9 Thư viện hình ảnh, video & tài liệu */}
+      <section className="py-16 sm:py-24 bg-[#F8F3EA]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-8">
+          <SectionHeader
+            kicker="Tư liệu trực quan"
+            title="Thư viện hình ảnh & tư liệu số"
+            subtitle="Những hình ảnh, video và tài liệu thực tế ghi lại kiến trúc, lễ hội và đời sống cộng đồng quanh Đình Thần Mỹ Thọ."
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
+            <div className="bg-[#FFFFFF] border border-[#DFD3BF] p-5 rounded-sm flex items-center gap-4">
+              <ImageIcon className="w-6 h-6 text-[#B88A3B] shrink-0" />
+              <div>
+                <p className="font-serif-heritage text-2xl font-semibold text-[#5E1B16] tabular-nums">
+                  {featuredImages.length}
+                </p>
+                <p className="text-xs text-[#624E42]">Hình ảnh công khai</p>
+              </div>
+            </div>
+            <div className="bg-[#FFFFFF] border border-[#DFD3BF] p-5 rounded-sm flex items-center gap-4">
+              <Video className="w-6 h-6 text-[#B88A3B] shrink-0" />
+              <div>
+                <p className="font-serif-heritage text-2xl font-semibold text-[#5E1B16] tabular-nums">
+                  {videoCount}
+                </p>
+                <p className="text-xs text-[#624E42]">Video tư liệu</p>
+              </div>
+            </div>
+            <div className="bg-[#FFFFFF] border border-[#DFD3BF] p-5 rounded-sm flex items-center gap-4">
+              <FileText className="w-6 h-6 text-[#B88A3B] shrink-0" />
+              <div>
+                <p className="font-serif-heritage text-2xl font-semibold text-[#5E1B16] tabular-nums">
+                  {docCount}
+                </p>
+                <p className="text-xs text-[#624E42]">Tài liệu số hóa</p>
+              </div>
             </div>
           </div>
 
-          <div className="lg:col-span-7">
-            <div className="rounded-lg overflow-hidden border border-[#D7B875]/70 bg-[#F5EBD6]/40 shadow-sm">
-              <iframe
-                title={`Bản đồ vị trí ${settings.siteName}`}
-                src={`https://maps.google.com/maps?q=${encodeURIComponent(
-                  `Đình Thần Mỹ Thọ, ${settings.address || 'Ấp Mỹ Thuận, xã Mỹ Thọ, tỉnh Đồng Tháp'}`,
-                )}&t=&z=16&ie=UTF8&iwloc=&output=embed`}
-                className="w-full h-[320px] sm:h-[360px] border-0"
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
-                allowFullScreen
-              />
-            </div>
+          <TabbedCategorySlideshow
+            items={featuredImages}
+            onOpenLightbox={onSelectMedia}
+            compact
+          />
+
+          <div className="mt-12 text-center">
+            <button
+              type="button"
+              onClick={() => onNavigate('/thu-vien')}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-sm bg-[#5E1B16] hover:bg-[#7A281E] text-[#FFFFFF] text-sm font-medium transition-colors"
+            >
+              <span>Khám phá toàn bộ Thư viện</span>
+              <ArrowRight className="w-4 h-4 text-[#B88A3B]" />
+            </button>
           </div>
         </div>
       </section>

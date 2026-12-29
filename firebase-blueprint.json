@@ -399,6 +399,36 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "entityType", "roleOrContribution", "sortOrder", "isPublished", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PublicLike": {
+      "title": "PublicLike",
+      "description": "Lượt thích công khai từ khách tham quan trên bài viết, hình ảnh, video, lễ hội và sắc phong (không lưu PII)",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["article", "media", "festival", "sac_phong"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 8, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "visitorId", "displayName", "createdAt"]
+    },
+    "PublicComment": {
+      "title": "PublicComment",
+      "description": "Bình luận công khai từ khách tham quan (chỉ lưu tên hiển thị và nội dung, không lưu email/SĐT)",
+      "type": "object",
+      "properties": {
+        "targetType": { "type": "string", "enum": ["article", "media", "festival", "sac_phong"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetTitle": { "type": "string", "maxLength": 220 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "visitorId": { "type": "string", "minLength": 8, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "content": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["published", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetType", "targetId", "authorName", "visitorId", "content", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -481,6 +511,14 @@
     "/benefactors_partners/{partnerId}": {
       "schema": { "$ref": "#/entities/BenefactorPartner" },
       "description": "Danh sách mạnh thường quân, cơ quan và cá nhân có liên quan"
+    },
+    "/public_likes/{likeId}": {
+      "schema": { "$ref": "#/entities/PublicLike" },
+      "description": "Lượt thích công khai trên bài viết, hình ảnh, video, lễ hội, sắc phong"
+    },
+    "/public_comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PublicComment" },
+      "description": "Bình luận công khai từ khách tham quan, Ban Quản lý kiểm duyệt ẩn/xóa"
     }
   }
 }
